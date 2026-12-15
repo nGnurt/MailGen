@@ -92,6 +92,19 @@ def is_postgres_url(target: str) -> bool:
     return target.startswith(("postgres://", "postgresql://"))
 
 
+# Supabase adds query parameters of its own (e.g. `supa=base-pooler.x`) that libpq rejects.
+FOREIGN_PARAMS = frozenset({"supa"})
+
+
+def clean_url(url: str) -> str:
+    """Drop query parameters libpq does not know, keep the rest (sslmode, …) unchanged."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    parts = urlsplit(url.strip())
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in FOREIGN_PARAMS]
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
 def translate(sql: str, has_args: bool) -> str:
     """SQLite dialect -> Postgres: INSERT OR IGNORE, `IS NOT ?`, and `?` placeholders."""
     if sql.lstrip().upper().startswith("INSERT OR IGNORE INTO"):
@@ -122,7 +135,7 @@ class PostgresBackend:
         self.integrity_error = psycopg.IntegrityError
         # prepare_threshold=None: Supabase's pooler (port 6543, transaction mode) cannot keep
         # prepared statements. check=: a serverless instance may wake up with a dead connection.
-        self.pool = ConnectionPool(url, min_size=0, max_size=4, open=True,
+        self.pool = ConnectionPool(clean_url(url), min_size=0, max_size=4, open=True,
                                    kwargs={"row_factory": dict_row, "prepare_threshold": None},
                                    check=ConnectionPool.check_connection)
         with self.pool.connection() as conn:

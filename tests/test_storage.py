@@ -67,3 +67,13 @@ def test_postgres_tables_have_row_level_security(db):
                          " ('users', 'sessions', 'api_keys', 'addresses', 'messages', 'domains',"
                          " 'provider_accounts')").fetchall()
     assert len(rows) == 7 and all(r["relrowsecurity"] for r in rows)
+
+
+def test_supabase_url_parameters_libpq_rejects_are_dropped():
+    import psycopg
+
+    from mailgen.sql_pg import clean_url
+
+    url = clean_url("postgres://u:p%40ss@h.pooler.supabase.com:6543/postgres?sslmode=require&supa=base-pooler.x")
+    assert url == "postgres://u:p%40ss@h.pooler.supabase.com:6543/postgres?sslmode=require"
+    assert psycopg.conninfo.conninfo_to_dict(url)["password"] == "p@ss"   # libpq accepts it now

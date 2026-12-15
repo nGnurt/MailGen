@@ -34,3 +34,9 @@ def test_root_app_module_exposes_fastapi_app(monkeypatch, tmp_path):
     with TestClient(module.app) as client:
         assert client.get("/login").status_code == 200
         assert client.get("/static/core.js").status_code == 200
+
+
+def test_no_database_url_in_source():
+    # The connection string holds the DB password: it comes from the DATABASE_URL variable only.
+    # A default here would also point every test at that real database.
+    assert Settings().database_url == ""

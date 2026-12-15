@@ -71,8 +71,16 @@ def main(argv=None, service: MailService | None = None) -> int:
     usr.add_argument("--role", choices=("admin", "user"), default="user")
     usr.add_argument("--name", default="")
     args = p.parse_args(argv)
-    svc = service or MailService(Settings.from_env())
+    if service:
+        return _run(p, args, service)
+    svc = MailService(Settings.from_env())
+    try:
+        return _run(p, args, svc)
+    finally:
+        svc.db.close()   # Postgres: stop the pool's threads so the command exits at once
 
+
+def _run(p: argparse.ArgumentParser, args, svc: MailService) -> int:
     if args.cmd == "new":
         try:
             created = svc.create(args.count, args.label, domain=args.domain and args.domain.lower())

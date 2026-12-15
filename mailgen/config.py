@@ -27,7 +27,7 @@ class Settings:
     domain: str = ""                      # MAIL_DOMAIN: one domain (kept for compatibility); none by default
     domains: tuple[str, ...] = ()         # MAIL_DOMAINS: several, comma separated; wins over `domain`
     db_path: str = "mailgen.db"
-    database_url: str = "postgres://postgres.uxfryendmrrlxkyrdrui:5KJQ6t0JDPgTeGLx@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?sslmode=require&supa=base-pooler.x"                # DATABASE_URL: postgres://… (e.g. Supabase); wins over db_path
+    database_url: str = ""                # DATABASE_URL env only (secret): postgres://… e.g. Supabase; wins over db_path
     mailpit_url: str = ""  # để trống nếu chỉ dùng Cloudflare
     api_key: str = ""
     ingest_token: str = ""
