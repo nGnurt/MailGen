@@ -4,6 +4,7 @@ The queries in db.py / db_domains.py are written once, in the SQLite dialect wit
 `translate()` rewrites the few SQLite-only bits, so both backends run the same code paths.
 psycopg is imported lazily: plain local/SQLite use does not need it installed.
 """
+import time
 from contextlib import contextmanager
 
 # Same tables as the SQLite schema in db.py. Differences: identity ids, case-insensitive username
@@ -126,25 +127,60 @@ class _Conn:
         return self._conn.execute(translate(sql, bool(args)), args or None)
 
 
+TABLE_NAMES = ["addresses", "messages", "users", "api_keys", "domains", "provider_accounts", "sessions"]
+# A pooled connection idle for longer than this is pinged before use: a serverless instance that
+# was frozen may hold a dead one. Recently used connections skip the ping (it costs a round trip).
+STALE_AFTER = 30.0
+
+
 class PostgresBackend:
+    """Every query costs a network round trip, so this keeps them to one per statement:
+    autocommit (no BEGIN/COMMIT around single statements), a warm pooled connection, no
+    per-use ping, and no DDL at start-up once the tables exist."""
+
     def __init__(self, url: str):
         import psycopg
         from psycopg.rows import dict_row
         from psycopg_pool import ConnectionPool
 
         self.integrity_error = psycopg.IntegrityError
+        self._last_used: dict[int, float] = {}
         # prepare_threshold=None: Supabase's pooler (port 6543, transaction mode) cannot keep
-        # prepared statements. check=: a serverless instance may wake up with a dead connection.
-        self.pool = ConnectionPool(clean_url(url), min_size=0, max_size=4, open=True,
-                                   kwargs={"row_factory": dict_row, "prepare_threshold": None},
-                                   check=ConnectionPool.check_connection)
-        with self.pool.connection() as conn:
-            conn.execute(PG_SCHEMA)
+        # prepared statements.
+        self.pool = ConnectionPool(clean_url(url), min_size=1, max_size=4, open=True,
+                                   kwargs={"row_factory": dict_row, "prepare_threshold": None,
+                                           "autocommit": True},
+                                   check=self._check_if_stale, reset=self._mark_used)
+        with self.connect(atomic=True) as c:
+            if not self._schema_ready(c):
+                c.execute(PG_SCHEMA)
+
+    def _mark_used(self, conn) -> None:
+        self._last_used[id(conn)] = time.monotonic()
+
+    def _check_if_stale(self, conn) -> None:
+        from psycopg_pool import ConnectionPool
+
+        if time.monotonic() - self._last_used.get(id(conn), 0.0) > STALE_AFTER:
+            ConnectionPool.check_connection(conn)   # raises if dead: the pool then opens a new one
+
+    @staticmethod
+    def _schema_ready(c) -> bool:
+        """All tables exist with row level security on: skip the DDL (it takes table locks)."""
+        return c.execute(
+            "SELECT COUNT(*) AS n FROM pg_class WHERE relkind = 'r' AND relrowsecurity"
+            " AND relnamespace = 'public'::regnamespace AND relname = ANY(?)",
+            (TABLE_NAMES,)).fetchone()["n"] == len(TABLE_NAMES)
 
     @contextmanager
-    def connect(self):
-        with self.pool.connection() as conn:   # commits on success, rolls back on error
-            yield _Conn(conn)
+    def connect(self, atomic: bool = False):
+        """Autocommit by default; `atomic=True` wraps the block in one transaction."""
+        with self.pool.connection() as conn:
+            if atomic:
+                with conn.transaction():
+                    yield _Conn(conn)
+            else:
+                yield _Conn(conn)
 
     def reset_identities(self, conn) -> None:
         for table in IDENTITY_TABLES:

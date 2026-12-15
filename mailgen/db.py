@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS sessions (
 """
 
 USER_FIELDS = ("display_name", "email", "role", "active")
+# A user with their key and address counts (password_hash is dropped before it leaves db.py).
+USER_SELECT = (
+    "SELECT u.*,"
+    " (SELECT COUNT(*) FROM api_keys k WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS key_count,"
+    " (SELECT COUNT(*) FROM addresses a WHERE a.owner_id = u.id) AS address_count"
+    " FROM users u")
 # Copy order for `import_from`: parents before the rows that reference them.
 TABLES = ("users", "api_keys", "addresses", "messages", "domains", "provider_accounts", "sessions")
 
@@ -79,7 +85,7 @@ class SqliteBackend:
             _sqlite_schema(c)
 
     @contextmanager
-    def connect(self):
+    def connect(self, atomic: bool = False):   # every SQLite block is one transaction already
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -119,8 +125,9 @@ class Database(DomainStore):
         self.backend = PostgresBackend(target) if is_postgres_url(target) else SqliteBackend(target)
         self.IntegrityError = self.backend.integrity_error   # e.g. username already taken
 
-    def connect(self):
-        return self.backend.connect()
+    def connect(self, atomic: bool = False):
+        """A connection for one method. Postgres runs each statement on its own unless `atomic`."""
+        return self.backend.connect(atomic)
 
     def close(self) -> None:
         self.backend.close()
@@ -129,7 +136,7 @@ class Database(DomainStore):
         """Copy every row of `source` into this (empty) database, keeping ids. Rows that already
         exist are skipped, so running it twice is harmless. Returns the number of rows per table."""
         counts = {}
-        with source.connect() as src, self.connect() as dst:
+        with source.connect() as src, self.connect(atomic=True) as dst:
             for table in TABLES:
                 rows = [dict(r) for r in src.execute(f"SELECT * FROM {table}")]  # noqa: S608 - fixed names
                 for row in rows:
@@ -173,11 +180,16 @@ class Database(DomainStore):
             return c.execute("DELETE FROM addresses WHERE address = ?", (address,)).rowcount == 1
 
     def delete_addresses(self, addresses: list[str], owner_id: int | None = None) -> int:
-        sql, extra = "DELETE FROM addresses WHERE address = ?", ()
+        """One statement for the whole batch (the API caps it at 500 addresses)."""
+        unique = list(dict.fromkeys(addresses))
+        if not unique:
+            return 0
+        sql = f"DELETE FROM addresses WHERE address IN ({', '.join('?' * len(unique))})"  # noqa: S608 - only ?s
+        args = unique
         if owner_id is not None:
-            sql, extra = sql + " AND owner_id = ?", (owner_id,)
+            sql, args = sql + " AND owner_id = ?", [*unique, owner_id]
         with self.connect() as c:
-            return sum(c.execute(sql, (a, *extra)).rowcount for a in addresses)
+            return c.execute(sql, args).rowcount
 
     def add_message(self, source_id, address, sender, subject, text, html, received_at=None) -> bool:
         with self.connect() as c:
@@ -220,16 +232,14 @@ class Database(DomainStore):
             return self._user(c, new_id)
 
     @staticmethod
-    def _user(c, user_id: int) -> dict | None:
-        row = c.execute(
-            "SELECT u.*,"
-            " (SELECT COUNT(*) FROM api_keys k WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS key_count,"
-            " (SELECT COUNT(*) FROM addresses a WHERE a.owner_id = u.id) AS address_count"
-            " FROM users u WHERE u.id = ?", (user_id,)).fetchone()
-        if not row:
-            return None
+    def _public_user(row) -> dict:
         user = {k: v for k, v in dict(row).items() if k != "password_hash"}
         return {**user, "active": bool(row["active"]), "has_password": bool(row["password_hash"])}
+
+    @classmethod
+    def _user(cls, c, user_id: int) -> dict | None:
+        row = c.execute(USER_SELECT + " WHERE u.id = ?", (user_id,)).fetchone()
+        return cls._public_user(row) if row else None
 
     def get_user(self, user_id: int) -> dict | None:
         with self.connect() as c:
@@ -237,8 +247,7 @@ class Database(DomainStore):
 
     def list_users(self) -> list[dict]:
         with self.connect() as c:
-            ids = [r["id"] for r in c.execute("SELECT id FROM users ORDER BY created_at, id")]
-            return [self._user(c, i) for i in ids]
+            return [self._public_user(r) for r in c.execute(USER_SELECT + " ORDER BY u.created_at, u.id")]
 
     def has_users(self) -> bool:
         with self.connect() as c:
@@ -261,7 +270,7 @@ class Database(DomainStore):
 
     def delete_user(self, user_id: int) -> bool:
         """Removes the user and their keys; their addresses are kept but become unowned."""
-        with self.connect() as c:
+        with self.connect(atomic=True) as c:
             c.execute("UPDATE addresses SET owner_id = NULL WHERE owner_id = ?", (user_id,))
             return c.execute("DELETE FROM users WHERE id = ?", (user_id,)).rowcount == 1
 

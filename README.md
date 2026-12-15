@@ -118,6 +118,8 @@ Vercel tìm biến FastAPI `app` trong `app.py` ở thư mục gốc. File này 
 - `DATABASE_URL`: Supabase (xem mục trên). Thiếu biến này thì app ghi vào `/tmp/mailgen.db`; thư mục này bị xoá mỗi khi Vercel thay instance, nên tài khoản và địa chỉ sẽ mất.
 - `API_KEY`: một chuỗi bí mật dài. Nếu database trống mà không có `API_KEY`, app chạy ở chế độ mở: ai truy cập cũng là admin.
 
+**Vùng chạy (region):** `vercel.json` đặt function ở `sin1` (Singapore), cùng vùng với Supabase `ap-southeast-1`. Mỗi câu SQL là một lượt đi về giữa function và database: nếu để function ở Mỹ (`iad1`, mặc định) thì mỗi lượt mất khoảng 0,2 giây và một API có thể tốn vài giây. Nếu project Supabase của bạn ở vùng khác, hãy đổi `regions` cho khớp (ví dụ `hnd1` Tokyo, `fra1` Frankfurt, `iad1` Mỹ).
+
 `DOMAIN_CHECK_HOURS` mặc định là `0` trên Vercel, vì serverless không giữ tiến trình chạy nền. Muốn kiểm tra MX, bấm "Kiểm tra ngay" trên trang admin.
 
 ## Dọn dữ liệu

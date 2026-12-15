@@ -1,13 +1,14 @@
+import hashlib
 import os
 import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .auth import ANONYMOUS, ROOT, Principal, hash_key, same
+from .auth import ANONYMOUS, ROOT, SESSION_PREFIX, Principal, hash_key, same
 from .auth_api import build_auth_router
 from .config import Settings
 from .domains_api import build_domains_router, domain_check_lifespan
@@ -39,16 +40,30 @@ class CleanupRequest(BaseModel):
     days: int = Field(7, ge=0, le=3650)
 
 
+def versioned_html(static: Path, name: str) -> str:
+    """The page with `/static/x.js` turned into `/static/x.js?v=<content hash>`: browsers and the
+    CDN may then keep each file for a year, and any edit changes its URL so nothing goes stale."""
+    html = (static / name).read_text(encoding="utf-8")
+    for f in static.iterdir():
+        if f.is_file() and f.suffix in (".js", ".css"):
+            digest = hashlib.sha256(f.read_bytes()).hexdigest()[:10]
+            html = html.replace(f'"/static/{f.name}"', f'"/static/{f.name}?v={digest}"')
+    return html
+
+
 def _add_pages(app: FastAPI, static: Path) -> None:
     """Separate UIs: `/` users, `/admin` admins, `/login` and `/register` (the API enforces the role)."""
     app.mount("/static", StaticFiles(directory=static), name="static")
 
     @app.middleware("http")
-    async def revalidate_static(request: Request, call_next):
-        """Browsers must re-check JS/CSS (cheap 304 via ETag) so an update never mixes with stale files."""
+    async def static_caching(request: Request, call_next):
+        """`?v=<hash>` URLs never change content: cache them for a year (browser and Vercel's CDN,
+        so they stop reaching the function). Anything else is re-checked on every load (ETag/304)."""
         response = await call_next(request)
         if request.url.path.startswith("/static/"):
-            response.headers["Cache-Control"] = "no-cache"
+            fixed = "v" in request.query_params and response.status_code == 200
+            response.headers["Cache-Control"] = (
+                "public, max-age=31536000, s-maxage=31536000, immutable" if fixed else "no-cache")
         return response
 
     dev = os.environ.get("DEV_RELOAD") == "1"
@@ -56,7 +71,8 @@ def _add_pages(app: FastAPI, static: Path) -> None:
 
     def page(name: str):
         if not dev:
-            return lambda: FileResponse(static / name)
+            html = versioned_html(static, name)   # built once: the files cannot change while running
+            return lambda: HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
         def serve():
             html = (static / name).read_text(encoding="utf-8")
@@ -84,8 +100,11 @@ def create_app(service: MailService | None = None) -> FastAPI:
     def current(x_api_key: str = Header("")) -> Principal:
         if cfg.api_key and same(x_api_key, cfg.api_key):
             return ROOT
-        digest = hash_key(x_api_key)
-        owner = (service.db.find_key_owner(digest) or service.db.find_session_owner(digest)) if x_api_key else None
+        owner = None
+        if x_api_key:   # one lookup: the prefix says which table holds the token (each costs a DB trip)
+            digest = hash_key(x_api_key)
+            owner = (service.db.find_session_owner(digest) if x_api_key.startswith(SESSION_PREFIX)
+                     else service.db.find_key_owner(digest))
         if owner:
             return Principal(owner["user_id"], owner["username"], owner["role"])
         if cfg.api_key or service.db.has_users():
