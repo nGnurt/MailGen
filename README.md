@@ -87,6 +87,15 @@ Không cần mua domain: bấm **Dùng domain miễn phí của mail.tm** (trang
 
 Thư gửi tới địa chỉ chưa tạo trong app sẽ bị bỏ qua.
 
+## Deploy lên Vercel
+
+Vercel tìm biến FastAPI `app` trong `app.py` ở thư mục gốc. File này chỉ gọi `create_app()`. Khi chạy trên Vercel (biến `VERCEL` có sẵn), nếu bạn không tự đặt thì:
+
+- `DB_PATH` mặc định là `/tmp/mailgen.db`, vì đó là thư mục duy nhất ghi được;
+- `DOMAIN_CHECK_HOURS` mặc định là `0`, vì serverless không giữ tiến trình chạy nền.
+
+**Giới hạn quan trọng:** thư mục `/tmp` trên Vercel bị xoá khi instance được thay mới, và mỗi instance có một bản riêng. Vì vậy tài khoản, địa chỉ và domain sẽ **mất sau mỗi lần cold start**. Khi database trống mà không có `API_KEY`, app chạy ở chế độ mở (ai vào cũng là admin), nên trên Vercel **bắt buộc đặt `API_KEY`** trong Environment Variables. Muốn giữ dữ liệu lâu dài, hãy chạy bằng Docker trên một máy có ổ đĩa, hoặc chuyển sang database bên ngoài (chưa hỗ trợ).
+
 ## Dọn dữ liệu
 
     python -m mailgen.cli cleanup --days 7

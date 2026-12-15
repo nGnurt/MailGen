@@ -21,9 +21,14 @@ function detailText(detail) {
   return hit ? hit[1](detail.slice(hit[0].length)) : detail;
 }
 
+let usableCount = 0;   // healthy, switched-on domains in the last rendered list
+let alertLevel;        // last warning shown, so screen readers only hear it when it changes
+
 function domainRow(d) {
   const [label, cls] = STATUS[d.status] || STATUS.unknown;
   const toggle = async () => {
+    // Switching off the last usable domain stops everyone from creating addresses: ask first.
+    if (d.active && usable(d) && usableCount === 1 && !confirm(t('confirmLastDomain', d.name))) return;
     await send('PATCH', `/domains/${encodeURIComponent(d.name)}`, {active: !d.active});
     await loadDomainList();
   };
@@ -40,17 +45,23 @@ function domainRow(d) {
     h('div', {class: 'meta'}, t('domainMeta', d.address_count, fmtDate(d.last_mail_at), fmtDate(d.checked_at))),
     d.detail && h('div', {class: 'meta detail'}, detailText(d.detail)),
     h('div', {class: 'acts'},
-      h('button', {type: 'button', class: 'small', onclick: toggle}, t(d.active ? 'turnOff' : 'turnOn')),
-      h('button', {type: 'button', class: 'small danger', onclick: remove}, t('del'))));
+      h('button', {type: 'button', class: 'small', onclick: toggle,
+        'aria-label': `${t(d.active ? 'turnOff' : 'turnOn')} ${d.name}`}, t(d.active ? 'turnOff' : 'turnOn')),
+      h('button', {type: 'button', class: 'small danger', onclick: remove,
+        'aria-label': `${t('del')} ${d.name}`}, t('del'))));
 }
 
 function renderDomains(list) {
   const ok = list.filter(usable).length;
+  usableCount = ok;
   $('statDomains').textContent = `${ok}/${list.length}`;
   $('credit').hidden = !list.some(d => d.provider === 'mailtm');   // mail.tm terms: visible link back
   $('domainList').replaceChildren(...(list.length ? list.map(domainRow) : [h('li', {class: 'note'}, t('noDomains'))]));
   // Warn before the last healthy domain goes: with none left, nobody can create addresses.
   const level = ok === 0 ? 'noneLeft' : ok === 1 ? 'oneLeft' : null;
+  const key = level && level + lang;   // re-render on a language switch too, but not on every reload
+  if (key === alertLevel) return;
+  alertLevel = key;
   $('domainAlert').replaceChildren(...(level ? [h('p', {class: 'alert' + (ok ? '' : ' bad'), role: 'status'}, t(level))] : []));
 }
 

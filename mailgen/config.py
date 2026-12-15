@@ -19,6 +19,9 @@ def check_domain_name(name: str) -> str:
     return name
 
 
+SERVERLESS_DB = "/tmp/mailgen.db"   # only writable place on Vercel; wiped when the instance is recycled
+
+
 @dataclass(frozen=True)
 class Settings:
     domain: str = ""                      # MAIL_DOMAIN: one domain (kept for compatibility); none by default
@@ -43,12 +46,15 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         env = os.environ.get
+        # Serverless (Vercel sets VERCEL=1): the code folder is read-only, only /tmp is writable,
+        # and no process stays alive to run the periodic MX check.
+        serverless = bool(env("VERCEL"))
         return cls(
             domain=env("MAIL_DOMAIN", cls.domain).strip().lower(),
             domains=tuple(d for d in env("MAIL_DOMAINS", "").split(",") if d.strip()),
-            db_path=env("DB_PATH", cls.db_path),
+            db_path=env("DB_PATH", SERVERLESS_DB if serverless else cls.db_path),
             mailpit_url=env("MAILPIT_URL", cls.mailpit_url).rstrip("/"),
             api_key=env("API_KEY", ""),
             ingest_token=env("INGEST_TOKEN", ""),
-            domain_check_hours=float(env("DOMAIN_CHECK_HOURS", cls.domain_check_hours)),
+            domain_check_hours=float(env("DOMAIN_CHECK_HOURS", 0 if serverless else cls.domain_check_hours)),
         )

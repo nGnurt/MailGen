@@ -33,8 +33,14 @@ const homeFor = role => role === 'admin' ? '/admin' : '/';
 async function api(path, opts = {}) {
   const r = await fetch('/api' + path, {...opts, headers: {'Content-Type': 'application/json', 'X-API-Key': getKey()}});
   if (r.status === 401 && PAGE !== 'auth') goLogin();   // missing, expired or revoked credentials
-  if (!r.ok) throw new Error(errorText(r.status, await r.json().catch(() => ({}))));
+  if (!r.ok) throw apiError(r.status, await r.json().catch(() => ({})));
   return r;
+}
+// An Error that also names the inputs it is about (their name= attribute), so forms can mark them.
+const fieldErr = (message, ...fields) => Object.assign(new Error(message), {fields});
+function apiError(status, body) {
+  const fields = Array.isArray(body.detail) ? body.detail.map(d => d.loc && d.loc[d.loc.length - 1]).filter(Boolean) : [];
+  return fieldErr(errorText(status, body), ...fields);
 }
 
 // ---- readable errors --------------------------------------------------------------------
@@ -79,16 +85,33 @@ function say(msg, ok) {
   box.textContent = msg;
   box.classList.toggle('ok', !!ok);
 }
+// Runs fn and shows any error; returns the error (or undefined) so callers can react to it.
 async function run(fn) {
   try { say(''); await fn(); }
-  catch (e) { say(t('error') + (e instanceof TypeError ? t('errNetwork') : e.message)); }
+  catch (e) { say(t('error') + (e instanceof TypeError ? t('errNetwork') : e.message)); return e; }
+}
+let msgSeq = 0;
+// Point the inputs the server rejected (matched by name=) at the form message and flag them invalid.
+function markInvalid(form, box, fields) {
+  const ids = c => (c.getAttribute('aria-describedby') || '').split(' ').filter(x => x && x !== box.id);
+  for (const c of form.querySelectorAll('[aria-invalid]')) {
+    c.removeAttribute('aria-invalid');
+    const rest = ids(c);
+    rest.length ? c.setAttribute('aria-describedby', rest.join(' ')) : c.removeAttribute('aria-describedby');
+  }
+  const bad = (fields || []).map(f => form.querySelector(`[name="${f}"]`)).filter(Boolean);
+  for (const c of bad) {
+    c.setAttribute('aria-invalid', 'true');
+    c.setAttribute('aria-describedby', [...ids(c), box.id].join(' '));
+  }
+  if (bad.length) bad[0].focus();
 }
 // Submit a form once: lock its buttons while the request runs and report inside the form.
 async function submitForm(form, fn) {
   if (form.getAttribute('aria-busy') === 'true') return;
   let box = form.querySelector('.form-msg');
   if (!box) {
-    box = h('p', {class: 'status form-msg', role: 'status'});
+    box = h('p', {class: 'status form-msg', role: 'status', id: 'form-msg-' + (++msgSeq)});
     const actions = form.querySelector('.row');
     actions ? actions.after(box) : form.append(box);
   }
@@ -98,11 +121,13 @@ async function submitForm(form, fn) {
   $('status').textContent = '';
   const outer = msgBox;
   msgBox = box;
-  try { await run(fn); } finally {
+  let err;
+  try { err = await run(fn); } finally {
     msgBox = outer;
     form.removeAttribute('aria-busy');
     buttons.forEach(b => { b.disabled = false; });
   }
+  markInvalid(form, box, err && err.fields);
 }
 // A button that starts a request: ignore repeat clicks until it finishes.
 async function busyClick(btn, fn) {
@@ -111,15 +136,27 @@ async function busyClick(btn, fn) {
   try { await run(fn); } finally { btn.removeAttribute('aria-busy'); }
 }
 // A list row that opens something on click: reachable and usable from the keyboard too.
-function activatable(row) {
-  row.tabIndex = 0;
-  row.setAttribute('role', 'button');
-  row.addEventListener('keydown', ev => {
-    if (ev.target !== row || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+// The row stays a list item; its main text (target) is the keyboard button, so screen readers
+// still hear "list, N items" and the row's own checkboxes/buttons are not nested inside a button.
+function activatable(row, target) {
+  target.classList.add('opener');
+  target.tabIndex = 0;
+  target.setAttribute('role', 'button');
+  target.addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
     ev.preventDefault();
     row.click();
   });
   return row;
+}
+// Highlight the open row and tell assistive tech which one it is.
+function markCurrent(list, isCurrent) {
+  for (const li of list.children) {
+    const on = isCurrent(li);
+    li.classList.toggle('on', on);
+    const opener = li.querySelector('.opener');
+    if (opener) on ? opener.setAttribute('aria-current', 'true') : opener.removeAttribute('aria-current');
+  }
 }
 // Arrow keys / Home / End move between the tabs of a tablist (WAI-ARIA tabs pattern).
 function arrowTabs(list) {
@@ -149,6 +186,8 @@ const I18N = {
     stOk: 'Working', stBroken: 'Broken', stUnknown: 'Not checked', stLocal: 'Local', domainOff: 'Off',
     turnOn: 'Turn on', turnOff: 'Turn off', noDomains: 'No domains yet. Add one below.',
     confirmDelDomain: (n, c) => `Remove ${n} from MailGen? No new addresses will use it. Its ${c} existing address(es) and their mail are kept.`,
+    confirmLastDomain: n => `${n} is the only usable domain. Switching it off means nobody can create new addresses until another domain works. Switch it off?`,
+    newTab: '(opens in a new tab)',
     domainMeta: (c, last, chk) => `${c} address${c === 1 ? '' : 'es'} · last mail: ${last} · checked: ${chk}`,
     oneLeft: 'Only one domain is usable. Add a backup domain so new addresses keep working if it breaks.',
     noneLeft: 'No usable domain: nobody can create addresses. Fix a domain or add a new one.',
@@ -205,6 +244,8 @@ const I18N = {
     stOk: 'Hoạt động', stBroken: 'Hỏng', stUnknown: 'Chưa kiểm tra', stLocal: 'Nội bộ', domainOff: 'Đã tắt',
     turnOn: 'Bật', turnOff: 'Tắt', noDomains: 'Chưa có domain. Thêm ở bên dưới.',
     confirmDelDomain: (n, c) => `Gỡ ${n} khỏi MailGen? Địa chỉ mới sẽ không dùng nó nữa. ${c} địa chỉ đã có và thư của chúng vẫn được giữ.`,
+    confirmLastDomain: n => `${n} là domain khả dụng duy nhất. Tắt nó thì không ai tạo được địa chỉ mới cho tới khi có domain khác hoạt động. Vẫn tắt?`,
+    newTab: '(mở trong tab mới)',
     domainMeta: (c, last, chk) => `${c} địa chỉ · thư gần nhất: ${last} · kiểm tra: ${chk}`,
     oneLeft: 'Chỉ còn một domain dùng được. Hãy thêm domain dự phòng để vẫn tạo được địa chỉ nếu nó hỏng.',
     noneLeft: 'Không còn domain nào dùng được: không ai tạo được địa chỉ. Hãy sửa hoặc thêm domain.',

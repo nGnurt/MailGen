@@ -30,9 +30,9 @@ function field(labelKey, control, hintKey) {
 }
 
 function profileForm(user, {admin, onSaved, onDeleted}) {
-  const name = h('input', {value: user.display_name, maxLength: 80});
-  const email = h('input', {type: 'email', value: user.email, maxLength: 120});
-  const role = h('select', {disabled: !admin},
+  const name = h('input', {name: 'display_name', value: user.display_name, maxLength: 80});
+  const email = h('input', {name: 'email', type: 'email', value: user.email, maxLength: 120});
+  const role = h('select', {name: 'role', disabled: !admin},
     ...['user', 'admin'].map(r => h('option', {value: r, selected: r === user.role}, roleLabel(r))));
   const active = h('input', {type: 'checkbox', checked: user.active, disabled: !admin});
   const save = async () => {
@@ -78,13 +78,13 @@ function segmented(panels, state) {
 
 // Own password: needs the current one (if set). Admin reset of another user: `reset: true`.
 function passwordForm(user, {reset = false} = {}) {
-  const cur = h('input', {type: 'password', maxLength: 200, autocomplete: 'current-password', required: true});
-  const pw = h('input', {type: 'password', minLength: PASSWORD_MIN, maxLength: 200, autocomplete: 'new-password', required: true});
-  const pw2 = h('input', {type: 'password', maxLength: 200, autocomplete: 'new-password', required: true});
+  const cur = h('input', {name: 'current_password', type: 'password', maxLength: 200, autocomplete: 'current-password', required: true});
+  const pw = h('input', {name: 'new_password', type: 'password', minLength: PASSWORD_MIN, maxLength: 200, autocomplete: 'new-password', required: true});
+  const pw2 = h('input', {name: 'password2', type: 'password', maxLength: 200, autocomplete: 'new-password', required: true});
   const askCurrent = !reset && user.has_password;
   const form = h('form', {class: 'form pwform', onsubmit: async () => {
-    if (pw.value.length < PASSWORD_MIN) throw new Error(t('pwShort', PASSWORD_MIN));
-    if (pw.value !== pw2.value) throw new Error(t('pwMismatch'));
+    if (pw.value.length < PASSWORD_MIN) throw fieldErr(t('pwShort', PASSWORD_MIN), 'new_password');
+    if (pw.value !== pw2.value) throw fieldErr(t('pwMismatch'), 'password2');
     await send('POST', `/users/${user.id}/password`, {current_password: askCurrent ? cur.value : '', new_password: pw.value});
     form.reset();
     say(t(reset ? 'pwReset' : 'pwChanged'), true);
@@ -96,7 +96,7 @@ function passwordForm(user, {reset = false} = {}) {
 }
 
 function mountKeys(root, userId) {
-  const nameInput = h('input', {maxLength: 60});
+  const nameInput = h('input', {name: 'name', maxLength: 60});
   const banner = h('div');
   const list = h('ul', {class: 'keys'});
 

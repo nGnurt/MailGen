@@ -39,12 +39,12 @@
         <div class="pane-head"><span data-i18n="users"></span><strong id="userTotal">0</strong></div>
         <div class="bulk"><span></span><button type="button" id="newUser" class="small" data-i18n="newUser"></button></div>
         <form id="userForm" class="form" hidden>
-          <label><span data-i18n="username"></span><input id="nu-username" autocapitalize="none" spellcheck="false" required maxlength="32" autocomplete="off"></label>
-          <label><span data-i18n="displayName"></span><input id="nu-name" maxlength="80"></label>
-          <label><span data-i18n="email"></span><input id="nu-email" type="email" maxlength="120"></label>
-          <label><span data-i18n="password"></span><input id="nu-password" type="password" minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="nuPwHint"><small id="nuPwHint" class="hint" data-i18n="pwHintOptional"></small></label>
+          <label><span data-i18n="username"></span><input id="nu-username" name="username" autocapitalize="none" spellcheck="false" required maxlength="32" autocomplete="off"></label>
+          <label><span data-i18n="displayName"></span><input id="nu-name" name="display_name" maxlength="80"></label>
+          <label><span data-i18n="email"></span><input id="nu-email" name="email" type="email" maxlength="120"></label>
+          <label><span data-i18n="password"></span><input id="nu-password" name="password" type="password" minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="nuPwHint"><small id="nuPwHint" class="hint" data-i18n="pwHintOptional"></small></label>
           <label><span data-i18n="role"></span>
-            <select id="nu-role"><option value="user" data-i18n="roleUser"></option><option value="admin" data-i18n="roleAdmin"></option></select>
+            <select id="nu-role" name="role"><option value="user" data-i18n="roleUser"></option><option value="admin" data-i18n="roleAdmin"></option></select>
           </label>
           <button class="primary" data-i18n="createUser"></button>
         </form>
@@ -77,13 +77,13 @@
       <ul id="domainList" class="domain-list"><li class="note" data-i18n="loading"></li></ul>
       <form id="domainForm" class="keybar">
         <label><span data-i18n="addDomain"></span>
-          <input id="newDomain" required maxlength="253" autocapitalize="none" spellcheck="false" data-i18n-ph="domainPh"></label>
+          <input id="newDomain" name="name" required maxlength="253" autocapitalize="none" spellcheck="false" data-i18n-ph="domainPh"></label>
         <div class="row"><button class="primary" data-i18n="add"></button></div>
       </form>
     </section>
     <form id="cleanupForm" class="card form">
       <h2 data-i18n="maintenance"></h2>
-      <label><span data-i18n="cleanupDays"></span><input id="cleanupDays" type="number" min="0" max="3650" value="7"></label>
+      <label><span data-i18n="cleanupDays"></span><input id="cleanupDays" name="days" type="number" min="0" max="3650" value="7"></label>
       <div class="row"><button class="danger" data-i18n="cleanup"></button></div>
     </form>
     </div>
@@ -103,7 +103,7 @@
   </section>
 
   <footer id="credit" class="credit" hidden>
-    <span data-i18n="creditText"></span> <a href="https://mail.tm" target="_blank" rel="noopener">mail.tm</a>
+    <span data-i18n="creditText"></span> <a href="https://mail.tm" target="_blank" rel="noopener">mail.tm<span class="sr-only" data-i18n="newTab"></span></a>
   </footer>
 </div>
 <script src="/static/core.js"></script>

@@ -6,22 +6,19 @@ const detailTab = {current: 'profile'};   // Profile / Reset password switch in 
 // ---- Users (admin) ---------------------------------------------------------------------
 function userRow(u) {
   const mine = me && me.user && me.user.id === u.id;
-  return activatable(h('li', {class: 'urow' + (u.id === activeUser ? ' on' : ''), 'data-id': u.id,
-    'aria-current': u.id === activeUser ? 'true' : null, onclick: () => {
+  const name = h('strong', {'aria-current': u.id === activeUser ? 'true' : null}, u.display_name || u.username, ' ',
+    h('span', {class: 'badge' + (u.role === 'admin' ? '' : ' user')}, roleLabel(u.role)),
+    !u.active && [' ', h('span', {class: 'badge off'}, t('disabled'))],
+    mine && [' ', h('span', {class: 'badge user'}, t('you'))]);
+  return activatable(h('li', {class: 'urow' + (u.id === activeUser ? ' on' : ''), 'data-id': u.id, onclick: () => {
     activeUser = u.id;
-    for (const li of $('userList').children) {
-      li.classList.toggle('on', +li.dataset.id === u.id);
-      li.toggleAttribute('aria-current', +li.dataset.id === u.id);
-    }
+    markCurrent($('userList'), li => +li.dataset.id === u.id);
     renderUserDetail();
   }},
-    h('span', {class: 'avatar'}, (u.display_name || u.username)[0]),
-    h('strong', {}, u.display_name || u.username, ' ',
-      h('span', {class: 'badge' + (u.role === 'admin' ? '' : ' user')}, roleLabel(u.role)),
-      !u.active && [' ', h('span', {class: 'badge off'}, t('disabled'))],
-      mine && [' ', h('span', {class: 'badge user'}, t('you'))]),
+    h('span', {class: 'avatar', 'aria-hidden': 'true'}, (u.display_name || u.username)[0]),
+    name,
     h('span', {class: 'who'}, `@${u.username}${u.email ? ' · ' + u.email : ''}`),
-    h('span', {class: 'meta'}, t('counts', u.key_count, u.address_count))));
+    h('span', {class: 'meta'}, t('counts', u.key_count, u.address_count))), name);
 }
 
 function renderUserDetail(newSecret) {

@@ -249,7 +249,11 @@ button:disabled{cursor:progress}
 button[aria-busy=true]{opacity:.6}
 form[aria-busy=true] button{opacity:.6;transform:none;box-shadow:none}
 /* Keyboard focus on clickable rows stays inside the scroll area */
-.addr:focus-visible,.urow:focus-visible{outline-offset:-3px}
+/* Rows: the keyboard target is the name inside (.opener), but the ring wraps the whole row */
+.opener{cursor:pointer}
+.opener:focus-visible{outline:none}
+.addr:has(.opener:focus-visible),.urow:has(.opener:focus-visible){outline:3px solid var(--focus);outline-offset:-3px}
+[aria-invalid=true]{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
 /* Decorative glyphs are drawn by CSS so screen readers skip them */
 #refresh::before{content:"↻ ";content:"↻ " / ""}
 #newUser::before{content:"＋ ";content:"＋ " / ""}
@@ -270,7 +274,7 @@ form[aria-busy=true] button{opacity:.6;transform:none;box-shadow:none}
 .domrow.dead{background:var(--sunk)}
 .domrow .domname code{font:700 var(--fs-3) var(--font-mono);overflow-wrap:anywhere}
 .domrow .meta{grid-column:1;color:var(--muted);font-size:var(--fs-1)}
-.domrow .detail{font-family:var(--font-mono);overflow-wrap:anywhere}
+.domrow .detail{overflow-wrap:anywhere}
 .domrow .acts{grid-column:2;grid-row:1 / span 3;display:flex;gap:var(--sp-2)}
 .alert{margin:var(--sp-3) var(--sp-4) 0;padding:var(--sp-3) var(--sp-4);border:var(--bw) solid var(--edge);border-radius:var(--r);
   background:var(--lime);color:var(--navy);font-weight:700}
@@ -285,3 +289,5 @@ form[aria-busy=true] button{opacity:.6;transform:none;box-shadow:none}
 .card-head .row{display:flex;gap:var(--sp-2);flex-wrap:wrap}
 .credit{color:var(--muted);font-size:var(--fs-1);text-align:center}
 .credit a{color:var(--link);font-weight:700}
+/* Text for screen readers only */
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

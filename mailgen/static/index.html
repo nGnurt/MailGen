@@ -35,13 +35,13 @@
   <section id="view-mail" class="view">
     <form id="f" class="make">
       <label><span data-i18n="count"></span>
-        <input id="count" type="number" min="1" max="100" value="1">
+        <input id="count" name="count" type="number" min="1" max="100" value="1">
       </label>
       <label><span data-i18n="label"></span>
-        <input id="label" data-i18n-ph="labelPh" maxlength="60">
+        <input id="label" name="label" data-i18n-ph="labelPh" maxlength="60">
       </label>
       <label id="domainField" hidden><span data-i18n="domain"></span>
-        <select id="domain"><option value="" data-i18n="domainAuto"></option></select>
+        <select id="domain" name="domain"><option value="" data-i18n="domainAuto"></option></select>
       </label>
       <button class="primary" data-i18n="create"></button>
       <!-- CSV export is hidden for now; mail.js and GET /api/export.csv still work. Remove `hidden` to bring it back. -->
@@ -79,7 +79,7 @@
   </section>
 
   <footer id="credit" class="credit" hidden>
-    <span data-i18n="creditText"></span> <a href="https://mail.tm" target="_blank" rel="noopener">mail.tm</a>
+    <span data-i18n="creditText"></span> <a href="https://mail.tm" target="_blank" rel="noopener">mail.tm<span class="sr-only" data-i18n="newTab"></span></a>
   </footer>
 </div>
 <script src="/static/core.js"></script>

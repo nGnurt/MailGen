@@ -27,9 +27,10 @@ function resetOpen(address) {
 function addressRow(a, i) {
   const li = el('li', undefined, undefined, 'addr' + (a.address === current ? ' on' : ''));
   li.dataset.address = a.address;
-  if (a.address === current) li.setAttribute('aria-current', 'true');
   li.onclick = () => run(() => open(a.address));
-  activatable(li);
+  const name = el('code', a.address);
+  activatable(li, name);
+  if (a.address === current) name.setAttribute('aria-current', 'true');
   const box = el('input', undefined, undefined, 'pick');
   box.type = 'checkbox'; box.checked = selected.has(a.address); box.setAttribute('aria-label', a.address);
   box.onclick = ev => { ev.stopPropagation(); pickRow(i, box, ev.shiftKey); };
@@ -42,7 +43,7 @@ function addressRow(a, i) {
       resetOpen(a.address);
       await load();
     }, 'small'));
-  li.append(box, el('code', a.address), el('span', a.name + (a.label ? ' · ' + a.label : ''), undefined, 'who'), acts);
+  li.append(box, name, el('span', a.name + (a.label ? ' · ' + a.label : ''), undefined, 'who'), acts);
   return li;
 }
 function showLoading(box, tag = 'li') {
@@ -79,10 +80,7 @@ $('delSel').onclick = () => run(async () => {
 async function open(address) {
   const switching = current !== address;
   current = address;
-  for (const li of $('list').children) {
-    li.classList.toggle('on', li.dataset.address === address);
-    li.toggleAttribute('aria-current', li.dataset.address === address);
-  }
+  markCurrent($('list'), li => li.dataset.address === address);
   if (switching) { $('title').textContent = address; $('inbox').replaceChildren(el('p', t('loading'), undefined, 'empty')); }
   const msgs = await getJson('/addresses/' + encodeURIComponent(address) + '/messages');
   if (current !== address) return;
