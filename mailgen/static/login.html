@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MailGen · Sign in</title>
+<meta name="theme-color" content="#1f5bff">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-page="auth">
+<div class="shell">
+  <a class="skip" href="#main" data-i18n="skip"></a>
+  <header class="mast">
+    <div class="brand"><h1>Mail<i>Gen</i></h1></div>
+    <div class="tools">
+      <details class="menu" id="themeMenu">
+        <summary><i class="dot"></i><span id="themeName"></span></summary>
+        <div class="pop" id="themes" role="group"></div>
+      </details>
+    </div>
+  </header>
+
+  <div class="subbar">
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en">EN</button><button type="button" data-lang="vi">VI</button>
+    </div>
+  </div>
+  <p id="status" class="status" role="status"></p>
+  <main class="auth card" id="main" tabindex="-1">
+    <form id="loginForm" class="form">
+      <h2 data-i18n="signIn"></h2>
+      <label><span data-i18n="username"></span><input id="username" autocapitalize="none" spellcheck="false" required maxlength="64" autocomplete="username" autofocus></label>
+      <label><span data-i18n="password"></span><input id="password" type="password" required maxlength="200" autocomplete="current-password"></label>
+      <div class="row"><button class="primary" data-i18n="signIn"></button></div>
+      <p class="alt"><span data-i18n="haveNoAccount"></span> <a href="/register" data-i18n="signUp"></a></p>
+    </form>
+    <details class="keyalt">
+      <summary data-i18n="useKey"></summary>
+      <form id="keyForm" class="form">
+        <label><span data-i18n="apiKey"></span><input id="apikey" type="password" required autocomplete="off"></label>
+        <div class="row"><button data-i18n="signIn"></button></div>
+      </form>
+    </details>
+  </main>
+</div>
+<script src="/static/core.js"></script>
+<script src="/static/auth.js"></script>
+<script>boot();</script>
+</body>
+</html>

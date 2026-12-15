@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MailGen · Admin</title>
+<meta name="theme-color" content="#1f5bff">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-page="admin" data-home="users" class="admin-ui">
+<div class="shell">
+  <a class="skip" href="#main" data-i18n="skip"></a>
+  <header class="mast">
+    <div class="brand"><h1>Mail<i>Gen</i></h1><span class="badge" data-i18n="adminBadge"></span></div>
+    <div class="tools">
+      <details class="menu" id="themeMenu">
+        <summary><i class="dot"></i><span id="themeName"></span></summary>
+        <div class="pop" id="themes" role="group"></div>
+      </details>
+      <button type="button" id="who" class="chip" hidden></button>
+      <button type="button" id="logout" class="chip out" data-i18n="logout"></button>
+    </div>
+  </header>
+
+  <div class="subbar" id="main" tabindex="-1">
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" data-view="users" data-i18n="tabUsers"></button>
+      <button type="button" role="tab" data-view="system" data-i18n="tabSystem"></button>
+      <button type="button" role="tab" data-view="account" data-i18n="tabAccount"></button>
+    </nav>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en">EN</button><button type="button" data-lang="vi">VI</button>
+    </div>
+  </div>
+  <p id="status" class="status" role="status"></p>
+
+  <section id="view-users" class="view">
+    <div class="panes">
+      <section class="addr-pane">
+        <div class="pane-head"><span data-i18n="users"></span><strong id="userTotal">0</strong></div>
+        <div class="bulk"><span></span><button type="button" id="newUser" class="small" data-i18n="newUser"></button></div>
+        <form id="userForm" class="form" hidden>
+          <label><span data-i18n="username"></span><input id="nu-username" autocapitalize="none" spellcheck="false" required maxlength="32" autocomplete="off"></label>
+          <label><span data-i18n="displayName"></span><input id="nu-name" maxlength="80"></label>
+          <label><span data-i18n="email"></span><input id="nu-email" type="email" maxlength="120"></label>
+          <label><span data-i18n="password"></span><input id="nu-password" type="password" minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="nuPwHint"><small id="nuPwHint" class="hint" data-i18n="pwHintOptional"></small></label>
+          <label><span data-i18n="role"></span>
+            <select id="nu-role"><option value="user" data-i18n="roleUser"></option><option value="admin" data-i18n="roleAdmin"></option></select>
+          </label>
+          <button class="primary" data-i18n="createUser"></button>
+        </form>
+        <ul id="userList" class="right-body"><li class="note" data-i18n="loading"></li></ul>
+      </section>
+      <section class="inbox-pane">
+        <div class="pane-head"><span id="userTitle"></span></div>
+        <div id="userDetail" class="right-body"></div>
+      </section>
+    </div>
+  </section>
+  <section id="view-system" class="view" hidden>
+    <div class="stats">
+      <div class="stat"><strong id="statUsers">0</strong><span data-i18n="statUsers"></span></div>
+      <div class="stat"><strong id="statAdmins">0</strong><span data-i18n="statAdmins"></span></div>
+      <div class="stat"><strong id="statAddresses">0</strong><span data-i18n="statAddresses"></span></div>
+      <div class="stat"><strong id="statDomains">0</strong><span data-i18n="statDomains"></span></div>
+    </div>
+    <div class="sys-grid">
+    <section class="card wide domains" aria-labelledby="domains-h">
+      <div class="card-head">
+        <h2 id="domains-h" data-i18n="domains"></h2>
+        <div class="row">
+          <button type="button" id="enableMailtm" class="small" data-i18n="useMailtm"></button>
+          <button type="button" id="checkDomains" class="small" data-i18n="checkNow"></button>
+        </div>
+      </div>
+      <p class="note" data-i18n="domainsHelp"></p>
+      <div id="domainAlert"></div>
+      <ul id="domainList" class="domain-list"><li class="note" data-i18n="loading"></li></ul>
+      <form id="domainForm" class="keybar">
+        <label><span data-i18n="addDomain"></span>
+          <input id="newDomain" required maxlength="253" autocapitalize="none" spellcheck="false" data-i18n-ph="domainPh"></label>
+        <div class="row"><button class="primary" data-i18n="add"></button></div>
+      </form>
+    </section>
+    <form id="cleanupForm" class="card form">
+      <h2 data-i18n="maintenance"></h2>
+      <label><span data-i18n="cleanupDays"></span><input id="cleanupDays" type="number" min="0" max="3650" value="7"></label>
+      <div class="row"><button class="danger" data-i18n="cleanup"></button></div>
+    </form>
+    </div>
+  </section>
+
+  <section id="view-account" class="view" hidden>
+    <div class="panes">
+      <section class="addr-pane">
+        <div class="pane-head"><span data-i18n="tabAccount"></span></div>
+        <div id="accountProfile"></div>
+      </section>
+      <section class="inbox-pane">
+        <div class="pane-head"><span data-i18n="apiKeys"></span></div>
+        <div id="accountKeys" class="right-body"></div>
+      </section>
+    </div>
+  </section>
+
+  <footer id="credit" class="credit" hidden>
+    <span data-i18n="creditText"></span> <a href="https://mail.tm" target="_blank" rel="noopener">mail.tm</a>
+  </footer>
+</div>
+<script src="/static/core.js"></script>
+<script src="/static/account.js"></script>
+<script src="/static/admin.js"></script>
+<script src="/static/domains.js"></script>
+<script>boot();</script>
+</body>
+</html>

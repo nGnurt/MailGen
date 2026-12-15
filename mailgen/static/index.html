@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MailGen</title>
+<meta name="theme-color" content="#1f5bff">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-page="user" data-home="mail">
+<div class="shell">
+  <a class="skip" href="#main" data-i18n="skip"></a>
+  <header class="mast">
+    <div class="brand"><h1>Mail<i>Gen</i></h1></div>
+    <div class="tools">
+      <details class="menu" id="themeMenu">
+        <summary><i class="dot"></i><span id="themeName"></span></summary>
+        <div class="pop" id="themes" role="group"></div>
+      </details>
+      <button type="button" id="who" class="chip" hidden></button>
+      <button type="button" id="logout" class="chip out" data-i18n="logout"></button>
+    </div>
+  </header>
+
+  <div class="subbar" id="main" tabindex="-1">
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" data-view="mail" data-i18n="tabMail"></button>
+      <button type="button" role="tab" data-view="account" data-i18n="tabAccount"></button>
+    </nav>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en">EN</button><button type="button" data-lang="vi">VI</button>
+    </div>
+  </div>
+  <p id="status" class="status" role="status"></p>
+
+  <section id="view-mail" class="view">
+    <form id="f" class="make">
+      <label><span data-i18n="count"></span>
+        <input id="count" type="number" min="1" max="100" value="1">
+      </label>
+      <label><span data-i18n="label"></span>
+        <input id="label" data-i18n-ph="labelPh" maxlength="60">
+      </label>
+      <label id="domainField" hidden><span data-i18n="domain"></span>
+        <select id="domain"><option value="" data-i18n="domainAuto"></option></select>
+      </label>
+      <button class="primary" data-i18n="create"></button>
+      <!-- CSV export is hidden for now; mail.js and GET /api/export.csv still work. Remove `hidden` to bring it back. -->
+      <button type="button" id="csv" data-i18n="csv" hidden></button>
+    </form>
+
+    <main class="panes">
+      <section class="addr-pane" aria-labelledby="addr-h">
+        <div class="pane-head"><span id="addr-h" data-i18n="addresses"></span><strong id="total">0</strong></div>
+        <div class="bulk">
+          <label><input type="checkbox" id="all"><span data-i18n="selectAll"></span></label>
+          <button type="button" id="delSel" class="small danger"></button>
+        </div>
+        <ul id="list"><li class="empty" data-i18n="loading"></li></ul>
+      </section>
+      <section class="inbox-pane" aria-labelledby="title">
+        <div class="pane-head"><span data-i18n="inbox"></span><button type="button" id="refresh" data-i18n="refresh"></button></div>
+        <div class="bulk"><h2 id="title"></h2></div>
+        <div id="inbox"></div>
+      </section>
+    </main>
+  </section>
+
+  <section id="view-account" class="view" hidden>
+    <div class="panes">
+      <section class="addr-pane">
+        <div class="pane-head"><span data-i18n="tabAccount"></span></div>
+        <div id="accountProfile"></div>
+      </section>
+      <section class="inbox-pane">
+        <div class="pane-head"><span data-i18n="apiKeys"></span></div>
+        <div id="accountKeys" class="right-body"></div>
+      </section>
+    </div>
+  </section>
+
+  <footer id="credit" class="credit" hidden>
+    <span data-i18n="creditText"></span> <a href="https://mail.tm" target="_blank" rel="noopener">mail.tm</a>
+  </footer>
+</div>
+<script src="/static/core.js"></script>
+<script src="/static/mail.js"></script>
+<script src="/static/account.js"></script>
+<script>boot();</script>
+</body>
+</html>
