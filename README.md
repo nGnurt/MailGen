@@ -29,6 +29,7 @@ Thử nhanh:
 | MAIL_DOMAINS | (trống) | nhiều domain, cách nhau bởi dấu phẩy; nếu đặt thì thay cho `MAIL_DOMAIN` |
 | DOMAIN_CHECK_HOURS | 6 | chu kỳ kiểm tra MX của các domain; `0` = tắt kiểm tra định kỳ |
 | DB_PATH | mailgen.db | file SQLite |
+| DATABASE_URL | (trống) | Postgres/Supabase `postgresql://…`; khi có thì dùng thay cho `DB_PATH` |
 | MAILPIT_URL | http://localhost:8025 | để trống nếu không dùng Mailpit |
 | API_KEY | (trống) | nếu đặt, mọi `/api/*` cần header `X-API-Key` |
 | INGEST_TOKEN | (trống) | bật `/ingest` cho Cloudflare; bắt buộc kèm API_KEY |
@@ -44,7 +45,7 @@ Thử nhanh:
 - Mỗi địa chỉ thuộc về người tạo; người dùng thường chỉ thấy địa chỉ của mình, admin thấy tất cả. Địa chỉ tạo trước khi có tài khoản chỉ admin thấy.
 - Key lưu dạng băm SHA-256, gửi trong header `X-API-Key`. Endpoint: `/api/me`, `/api/users`, `/api/users/{id}/keys` (xem `/docs`).
 
-CLI và server phải dùng cùng `DB_PATH`.
+CLI và server phải dùng cùng `DB_PATH` (hoặc cùng `DATABASE_URL`).
 
 ## Nhiều domain và dự phòng khi domain hỏng
 
@@ -87,14 +88,37 @@ Không cần mua domain: bấm **Dùng domain miễn phí của mail.tm** (trang
 
 Thư gửi tới địa chỉ chưa tạo trong app sẽ bị bỏ qua.
 
+## Database: SQLite hoặc Supabase (Postgres)
+
+Mặc định MailGen lưu vào file SQLite (`DB_PATH`). Đặt `DATABASE_URL` thì app dùng Postgres, ví dụ Supabase. Code và bảng giống hệt nhau; khi khởi động, app tự tạo bảng nếu chưa có.
+
+1. Tạo project trên Supabase, rồi lấy connection string ở **Connect → Transaction pooler** (cổng `6543`):
+
+       postgresql://postgres.<project-ref>:<mật-khẩu-db>@aws-0-<region>.pooler.supabase.com:6543/postgres
+
+   Dùng pooler, không dùng "Direct connection" (`db.<ref>.supabase.co:5432`): địa chỉ đó chỉ có IPv6, và Vercel không kết nối được. Nếu mật khẩu có ký tự đặc biệt (`@ : / # ?`), hãy mã hoá URL cho nó.
+2. Chép dữ liệu đang có (tài khoản, domain, địa chỉ, thư) từ SQLite lên:
+
+       DATABASE_URL="postgresql://…" python -m mailgen.cli import-sqlite mailgen.db
+
+   Chạy lại lần nữa cũng không sao: dòng đã có sẽ được bỏ qua.
+3. Đặt `DATABASE_URL` cho server, ví dụ trong Environment Variables của Vercel.
+
+Các bảng được bật **Row Level Security** và không có policy nào. Supabase công khai schema `public` qua REST API bằng "anon key"; RLS chặn API đó đọc mật khẩu băm, phiên đăng nhập và API key. MailGen kết nối bằng chủ sở hữu bảng nên không bị ảnh hưởng. Đừng tạo policy cho các bảng này.
+
+Muốn chạy lại toàn bộ test trên Postgres:
+
+    docker run -d --name mailgen-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17-alpine
+    TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/postgres python -m pytest -q
+
 ## Deploy lên Vercel
 
-Vercel tìm biến FastAPI `app` trong `app.py` ở thư mục gốc. File này chỉ gọi `create_app()`. Khi chạy trên Vercel (biến `VERCEL` có sẵn), nếu bạn không tự đặt thì:
+Vercel tìm biến FastAPI `app` trong `app.py` ở thư mục gốc. File này chỉ gọi `create_app()`. Trên Vercel cần đặt:
 
-- `DB_PATH` mặc định là `/tmp/mailgen.db`, vì đó là thư mục duy nhất ghi được;
-- `DOMAIN_CHECK_HOURS` mặc định là `0`, vì serverless không giữ tiến trình chạy nền.
+- `DATABASE_URL`: Supabase (xem mục trên). Thiếu biến này thì app ghi vào `/tmp/mailgen.db`; thư mục này bị xoá mỗi khi Vercel thay instance, nên tài khoản và địa chỉ sẽ mất.
+- `API_KEY`: một chuỗi bí mật dài. Nếu database trống mà không có `API_KEY`, app chạy ở chế độ mở: ai truy cập cũng là admin.
 
-**Giới hạn quan trọng:** thư mục `/tmp` trên Vercel bị xoá khi instance được thay mới, và mỗi instance có một bản riêng. Vì vậy tài khoản, địa chỉ và domain sẽ **mất sau mỗi lần cold start**. Khi database trống mà không có `API_KEY`, app chạy ở chế độ mở (ai vào cũng là admin), nên trên Vercel **bắt buộc đặt `API_KEY`** trong Environment Variables. Muốn giữ dữ liệu lâu dài, hãy chạy bằng Docker trên một máy có ổ đĩa, hoặc chuyển sang database bên ngoài (chưa hỗ trợ).
+`DOMAIN_CHECK_HOURS` mặc định là `0` trên Vercel, vì serverless không giữ tiến trình chạy nền. Muốn kiểm tra MX, bấm "Kiểm tra ngay" trên trang admin.
 
 ## Dọn dữ liệu
 

@@ -37,7 +37,7 @@ class MailService:
     def __init__(self, settings: Settings, http: httpx.Client | None = None, resolver: Resolver | None = None,
                  mailtm: MailTm | None = None):
         self.settings = settings
-        self.db = Database(settings.db_path)
+        self.db = Database(settings.database)
         self.http = http or httpx.Client(timeout=10)
         self.resolve = resolver or doh_resolver(self.http)
         self.mailtm = mailtm or MailTm(self.http)

@@ -27,10 +27,16 @@ class Settings:
     domain: str = ""                      # MAIL_DOMAIN: one domain (kept for compatibility); none by default
     domains: tuple[str, ...] = ()         # MAIL_DOMAINS: several, comma separated; wins over `domain`
     db_path: str = "mailgen.db"
+    database_url: str = ""                # DATABASE_URL: postgres://… (e.g. Supabase); wins over db_path
     mailpit_url: str = "http://localhost:8025"  # để trống nếu chỉ dùng Cloudflare
     api_key: str = ""
     ingest_token: str = ""
     domain_check_hours: float = 6         # DOMAIN_CHECK_HOURS: 0 turns the periodic MX check off
+
+    @property
+    def database(self) -> str:
+        """Where data lives: the Postgres URL when set, else the SQLite file."""
+        return self.database_url or self.db_path
 
     def __post_init__(self):
         configured = self.domains or ((self.domain,) if self.domain.strip() else ())
@@ -53,6 +59,7 @@ class Settings:
             domain=env("MAIL_DOMAIN", cls.domain).strip().lower(),
             domains=tuple(d for d in env("MAIL_DOMAINS", "").split(",") if d.strip()),
             db_path=env("DB_PATH", SERVERLESS_DB if serverless else cls.db_path),
+            database_url=env("DATABASE_URL", "").strip(),
             mailpit_url=env("MAILPIT_URL", cls.mailpit_url).rstrip("/"),
             api_key=env("API_KEY", ""),
             ingest_token=env("INGEST_TOKEN", ""),

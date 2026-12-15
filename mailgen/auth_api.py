@@ -1,5 +1,4 @@
 """Password login, registration and logout (/api/login, /api/register, /api/logout)."""
-import sqlite3
 import time
 from collections import defaultdict, deque
 from datetime import timedelta
@@ -60,7 +59,7 @@ def build_auth_router(service: MailService) -> APIRouter:
         try:   # role is always "user": admins are made by admins only
             user = db.create_user(req.username, req.display_name.strip(), req.email, "user",
                                   hash_password(req.password))
-        except sqlite3.IntegrityError:
+        except db.IntegrityError:
             raise HTTPException(409, "Username already exists") from None
         return {"token": start_session(user["id"]), "role": "user", "user": user}
 

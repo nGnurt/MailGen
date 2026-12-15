@@ -1,6 +1,5 @@
 """User accounts and API-key management endpoints (/api/users, /api/me)."""
 import re
-import sqlite3
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
@@ -99,7 +98,7 @@ def build_users_router(service: MailService, current, admin_only) -> APIRouter:
             user = db.create_user(req.username, req.display_name.strip(), req.email,
                                   "admin" if bootstrap else req.role,
                                   hash_password(req.password) if req.password else "")
-        except sqlite3.IntegrityError:
+        except db.IntegrityError:
             raise HTTPException(409, "Username already exists") from None
         return {"user": user, "key": issue_key(user["id"], "default")}
 

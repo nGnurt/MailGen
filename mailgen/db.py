@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 
 from .db_domains import DomainStore
+from .sql_pg import PostgresBackend, is_postgres_url
 from .timeutil import now
 
 SCHEMA = """
@@ -65,23 +66,17 @@ CREATE TABLE IF NOT EXISTS sessions (
 """
 
 USER_FIELDS = ("display_name", "email", "role", "active")
+# Copy order for `import_from`: parents before the rows that reference them.
+TABLES = ("users", "api_keys", "addresses", "messages", "domains", "provider_accounts", "sessions")
 
 
-class Database(DomainStore):
+class SqliteBackend:
+    integrity_error = sqlite3.IntegrityError
+
     def __init__(self, path: str):
         self.path = path
         with self.connect() as c:
-            c.executescript(SCHEMA)
-            if "owner_id" not in {r["name"] for r in c.execute("PRAGMA table_info(addresses)")}:
-                c.execute("ALTER TABLE addresses ADD COLUMN owner_id INTEGER")
-            if "password_hash" not in {r["name"] for r in c.execute("PRAGMA table_info(users)")}:
-                c.execute("ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''")
-            domain_cols = {r["name"] for r in c.execute("PRAGMA table_info(domains)")}
-            if "provider" not in domain_cols:   # '' = own domain (MX -> Cloudflare / Mailpit)
-                c.execute("ALTER TABLE domains ADD COLUMN provider TEXT NOT NULL DEFAULT ''")
-            if "removed" not in domain_cols:    # soft delete: config never re-adds a removed domain
-                c.execute("ALTER TABLE domains ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
-            c.execute("CREATE INDEX IF NOT EXISTS idx_addresses_owner ON addresses(owner_id)")
+            _sqlite_schema(c)
 
     @contextmanager
     def connect(self):
@@ -93,6 +88,58 @@ class Database(DomainStore):
                 yield conn
         finally:
             conn.close()
+
+    def reset_identities(self, conn) -> None:   # SQLite ids follow MAX(id) by themselves
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def _sqlite_schema(c) -> None:
+    """Create the tables, and add columns that older mailgen.db files do not have yet."""
+    c.executescript(SCHEMA)
+    if "owner_id" not in {r["name"] for r in c.execute("PRAGMA table_info(addresses)")}:
+        c.execute("ALTER TABLE addresses ADD COLUMN owner_id INTEGER")
+    if "password_hash" not in {r["name"] for r in c.execute("PRAGMA table_info(users)")}:
+        c.execute("ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''")
+    domain_cols = {r["name"] for r in c.execute("PRAGMA table_info(domains)")}
+    if "provider" not in domain_cols:   # '' = own domain (MX -> Cloudflare / Mailpit)
+        c.execute("ALTER TABLE domains ADD COLUMN provider TEXT NOT NULL DEFAULT ''")
+    if "removed" not in domain_cols:    # soft delete: config never re-adds a removed domain
+        c.execute("ALTER TABLE domains ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_addresses_owner ON addresses(owner_id)")
+
+
+class Database(DomainStore):
+    """All storage. `target` is a SQLite file path, or a postgres:// URL (e.g. Supabase)."""
+
+    def __init__(self, target: str):
+        self.target = target
+        self.backend = PostgresBackend(target) if is_postgres_url(target) else SqliteBackend(target)
+        self.IntegrityError = self.backend.integrity_error   # e.g. username already taken
+
+    def connect(self):
+        return self.backend.connect()
+
+    def close(self) -> None:
+        self.backend.close()
+
+    def import_from(self, source: "Database") -> dict[str, int]:
+        """Copy every row of `source` into this (empty) database, keeping ids. Rows that already
+        exist are skipped, so running it twice is harmless. Returns the number of rows per table."""
+        counts = {}
+        with source.connect() as src, self.connect() as dst:
+            for table in TABLES:
+                rows = [dict(r) for r in src.execute(f"SELECT * FROM {table}")]  # noqa: S608 - fixed names
+                for row in rows:
+                    cols = ", ".join(row)
+                    marks = ", ".join("?" * len(row))
+                    dst.execute(f"INSERT OR IGNORE INTO {table} ({cols}) VALUES ({marks})",  # noqa: S608
+                                tuple(row.values()))
+                counts[table] = len(rows)
+            self.backend.reset_identities(dst)
+        return counts
 
     def add_address(self, address: str, name: str, label: str, owner_id: int | None = None) -> bool:
         with self.connect() as c:
@@ -164,12 +211,13 @@ class Database(DomainStore):
     # --- users -------------------------------------------------------------------------
     def create_user(self, username: str, display_name: str, email: str, role: str,
                     password_hash: str = "") -> dict:
-        """Raises sqlite3.IntegrityError when the username is taken."""
+        """Raises self.IntegrityError when the username is taken (case-insensitive)."""
         with self.connect() as c:
-            cur = c.execute(
+            new_id = c.execute(
                 "INSERT INTO users (username, display_name, email, role, password_hash, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)", (username, display_name, email, role, password_hash, now()))
-            return self._user(c, cur.lastrowid)
+                " VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+                (username, display_name, email, role, password_hash, now())).fetchone()["id"]
+            return self._user(c, new_id)
 
     @staticmethod
     def _user(c, user_id: int) -> dict | None:
@@ -199,8 +247,8 @@ class Database(DomainStore):
     def count_active_admins(self, excluding: int | None = None) -> int:
         with self.connect() as c:
             return c.execute(
-                "SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1 AND id IS NOT ?",
-                (excluding,)).fetchone()[0]
+                "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1 AND id IS NOT ?",
+                (excluding,)).fetchone()["n"]
 
     def update_user(self, user_id: int, **fields) -> dict | None:
         changes = {k: v for k, v in fields.items() if k in USER_FIELDS and v is not None}
@@ -220,10 +268,10 @@ class Database(DomainStore):
     # --- API keys ----------------------------------------------------------------------
     def create_key(self, user_id: int, name: str, prefix: str, key_hash: str) -> dict:
         with self.connect() as c:
-            cur = c.execute(
-                "INSERT INTO api_keys (user_id, name, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?)",
-                (user_id, name, prefix, key_hash, now()))
-            return self._key(c, cur.lastrowid)
+            new_id = c.execute(
+                "INSERT INTO api_keys (user_id, name, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?)"
+                " RETURNING id", (user_id, name, prefix, key_hash, now())).fetchone()["id"]
+            return self._key(c, new_id)
 
     @staticmethod
     def _key(c, key_id: int) -> dict | None:
@@ -258,7 +306,7 @@ class Database(DomainStore):
     def find_login(self, username: str) -> dict | None:
         """Id, password hash, and active flag for a username (case-insensitive), or None."""
         with self.connect() as c:
-            row = c.execute("SELECT id, password_hash, active FROM users WHERE username = ?",
+            row = c.execute("SELECT id, password_hash, active FROM users WHERE lower(username) = lower(?)",
                             (username,)).fetchone()
             return dict(row) if row else None
 

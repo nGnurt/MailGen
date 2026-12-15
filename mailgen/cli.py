@@ -7,6 +7,8 @@ from pathlib import Path
 
 from .auth import hash_password
 from .config import Settings
+from .db import Database
+from .sql_pg import is_postgres_url
 from .mailtm import MailTmError
 from .service import MailService, NoDomainAvailable
 from .users_api import PASSWORD_MIN
@@ -29,6 +31,20 @@ def _upsert_user(svc: MailService, args) -> int:
     return 0
 
 
+def _import_sqlite(svc: MailService, file: str) -> int:
+    if not Path(file).is_file():
+        print(f"Không thấy file {file}", file=sys.stderr)
+        return 1
+    if not is_postgres_url(svc.settings.database) and Path(file).resolve() == Path(svc.settings.database).resolve():
+        print("Nguồn và đích là cùng một file: hãy đặt DATABASE_URL trỏ tới Supabase", file=sys.stderr)
+        return 1
+    source = Database(file)
+    for table, n in svc.db.import_from(source).items():
+        print(f"{table}\t{n} dòng")
+    print("Xong. Dòng đã có sẵn ở đích được giữ nguyên.")
+    return 0
+
+
 def main(argv=None, service: MailService | None = None) -> int:
     p = argparse.ArgumentParser(prog="mailgen", description="Email test trên domain riêng")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -48,6 +64,8 @@ def main(argv=None, service: MailService | None = None) -> int:
             c.add_argument("-w", "--wait", type=float, default=30)
     sub.add_parser("export", help="xuất CSV").add_argument("file")
     sub.add_parser("cleanup", help="xoá dữ liệu cũ").add_argument("--days", type=int, default=7)
+    sub.add_parser("import-sqlite", help="chép toàn bộ dữ liệu từ file SQLite vào database đang dùng"
+                   " (DATABASE_URL, vd. Supabase)").add_argument("file", help="vd. mailgen.db")
     usr = sub.add_parser("user", help="tạo người dùng hoặc đặt lại mật khẩu (mật khẩu: biến MAILGEN_PASSWORD hoặc hỏi)")
     usr.add_argument("username")
     usr.add_argument("--role", choices=("admin", "user"), default="user")
@@ -93,6 +111,8 @@ def main(argv=None, service: MailService | None = None) -> int:
         Path(args.file).write_text(svc.export_csv(), encoding="utf-8-sig", newline="")
     elif args.cmd == "user":
         return _upsert_user(svc, args)
+    elif args.cmd == "import-sqlite":
+        return _import_sqlite(svc, args.file)
     elif args.cmd == "cleanup":
         if args.days < 0:
             p.error("--days phải >= 0")
