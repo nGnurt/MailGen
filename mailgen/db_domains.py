@@ -1,8 +1,10 @@
 """Mail-domain and provider-mailbox storage, mixed into `Database` (needs its `connect()`)."""
+from .paging import Paged, paginate
 from .timeutil import now
 
 # A removed domain stays in the table (removed = 1) so that MAIL_DOMAINS does not add it back.
 LIVE = "removed = 0"
+USABLE = f"{LIVE} AND active = 1 AND status != 'broken'"
 
 
 def _domain(row) -> dict:
@@ -32,24 +34,36 @@ class DomainStore:
             return _domain(row) if row else None
 
     def list_domains(self, provider: str | None = None) -> list[dict]:
+        return self.page_domains(provider).items
+
+    def page_domains(self, provider: str | None = None, limit: int | None = None, offset: int = 0) -> Paged:
         """Live domains with their address count and the time of the last mail they received."""
         where, args = LIVE, []
         if provider is not None:
             where, args = where + " AND provider = ?", [provider]
         with self.connect() as c:
-            rows = c.execute(
-                "SELECT d.*,"
-                " (SELECT COUNT(*) FROM addresses a WHERE a.address LIKE '%@' || d.name) AS address_count,"
-                " (SELECT MAX(m.received_at) FROM messages m WHERE m.address LIKE '%@' || d.name) AS last_mail_at"
-                f" FROM domains d WHERE {where} ORDER BY d.created_at, d.name", args).fetchall()
-            return [_domain(r) for r in rows]
+            return paginate(c, "SELECT d.*,"
+                            " (SELECT COUNT(*) FROM addresses a WHERE a.address LIKE '%@' || d.name) AS address_count,"
+                            " (SELECT MAX(m.received_at) FROM messages m WHERE m.address LIKE '%@' || d.name)"
+                            f" AS last_mail_at FROM domains d WHERE {where} ORDER BY d.created_at DESC, d.name",
+                            args, limit, offset, _domain)
 
     def usable_domains(self) -> list[dict]:
+        return self.page_usable_domains().items
+
+    def page_usable_domains(self, limit: int | None = None, offset: int = 0) -> Paged:
         """Domains new addresses may use: live, switched on and not failing their last check."""
         with self.connect() as c:
-            return [{"name": r["name"], "provider": r["provider"]} for r in c.execute(
-                f"SELECT name, provider FROM domains WHERE {LIVE} AND active = 1 AND status != 'broken'"
-                " ORDER BY created_at, name")]
+            return paginate(c, f"SELECT name, provider FROM domains WHERE {USABLE} ORDER BY created_at DESC, name",
+                            [], limit, offset)
+
+    def domain_counts(self) -> dict:
+        """How many live domains exist, how many can take new addresses, how many are mail.tm's."""
+        with self.connect() as c:
+            return dict(c.execute(f"SELECT (SELECT COUNT(*) FROM domains WHERE {LIVE}) AS total,"
+                                  f" (SELECT COUNT(*) FROM domains WHERE {USABLE}) AS usable,"
+                                  f" (SELECT COUNT(*) FROM domains WHERE {LIVE} AND provider = 'mailtm') AS mailtm"
+                                  ).fetchone())
 
     def set_domain_active(self, name: str, active: bool) -> bool:
         with self.connect() as c:

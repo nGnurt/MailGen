@@ -36,13 +36,14 @@
     <details class="keyalt">
       <summary data-i18n="useKey"></summary>
       <form id="keyForm" class="form">
-        <label><span data-i18n="apiKey"></span><input id="apikey" type="password" required autocomplete="off"></label>
+        <label><span data-i18n="apiKey"></span><input id="apikey" name="api_key" type="password" required maxlength="200" autocomplete="off"></label>
         <div class="row"><button data-i18n="signIn"></button></div>
       </form>
     </details>
   </main>
 </div>
 <script src="/static/core.js"></script>
+<script src="/static/forms.js"></script>
 <script src="/static/auth.js"></script>
 <script>boot();</script>
 </body>

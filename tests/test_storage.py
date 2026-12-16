@@ -43,7 +43,7 @@ def test_import_from_sqlite_keeps_ids_and_continues_numbering(db, tmp_path):
 
     counts = db.import_from(source)
     assert counts["users"] == 2 and counts["messages"] == 1
-    assert [u["id"] for u in db.list_users()] == [1, 3]
+    assert [u["id"] for u in db.list_users()] == [3, 1]   # newest first
     assert db.find_login("u3")["password_hash"] == "hash-u3"
     assert db.list_keys(3)[0]["prefix"] == "mk_x"
     assert db.list_messages("a@x.com")[0]["subject"] == "Hi"

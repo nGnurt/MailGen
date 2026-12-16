@@ -37,12 +37,12 @@ def test_users_are_isolated_and_non_admin_is_limited(tmp_path):
     c = client_for(tmp_path, api_key="root")
     ann, bob = new_user(c, "root", "ann"), new_user(c, "root", "bob")
     a_addr = c.post("/api/addresses", json={}, headers=hdr(ann["key"]["key"])).json()[0]["address"]
-    assert len(c.get("/api/addresses", headers=hdr(ann["key"]["key"])).json()) == 1
-    assert c.get("/api/addresses", headers=hdr(bob["key"]["key"])).json() == []
+    assert len(c.get("/api/addresses", headers=hdr(ann["key"]["key"])).json()["items"]) == 1
+    assert c.get("/api/addresses", headers=hdr(bob["key"]["key"])).json()["items"] == []
     assert c.get(f"/api/addresses/{a_addr}/messages", headers=hdr(bob["key"]["key"])).status_code == 404
     assert c.post("/api/addresses/delete", json={"addresses": [a_addr]},
                   headers=hdr(bob["key"]["key"])).json() == {"deleted": 0}
-    assert len(c.get("/api/addresses", headers=hdr("root")).json()) == 1
+    assert len(c.get("/api/addresses", headers=hdr("root")).json()["items"]) == 1
     assert c.get("/api/users", headers=hdr(ann["key"]["key"])).status_code == 403
     assert c.post("/api/cleanup", json={"days": 0}, headers=hdr(ann["key"]["key"])).status_code == 403
     assert c.get("/api/export.csv", headers=hdr(bob["key"]["key"])).text.count("\n") == 1
@@ -54,7 +54,7 @@ def test_key_lifecycle_never_leaks_secrets(tmp_path):
     uid, first = ann["user"]["id"], ann["key"]["key"]
     assert first.startswith("mg_")
     second = c.post(f"/api/users/{uid}/keys", json={"name": "ci"}, headers=hdr(first)).json()
-    keys = c.get(f"/api/users/{uid}/keys", headers=hdr(first)).json()
+    keys = c.get(f"/api/users/{uid}/keys", headers=hdr(first)).json()["items"]
     assert len(keys) == 2 and all("key" not in k and "key_hash" not in k for k in keys)
     assert c.delete(f"/api/users/{uid}/keys/{second['id']}", headers=hdr(first)).status_code == 204
     assert c.get("/api/me", headers=hdr(second["key"])).status_code == 401
@@ -70,7 +70,7 @@ def test_disabled_user_and_delete_orphans_addresses(tmp_path):
     assert c.get("/api/me", headers=hdr(key)).status_code == 401
     assert c.delete(f"/api/users/{uid}", headers=hdr("root")).status_code == 204
     assert c.get(f"/api/users/{uid}/keys", headers=hdr("root")).status_code == 404
-    assert len(c.get("/api/addresses", headers=hdr("root")).json()) == 1
+    assert len(c.get("/api/addresses", headers=hdr("root")).json()["items"]) == 1
 
 
 def test_validation_duplicates_and_self_edit(tmp_path):

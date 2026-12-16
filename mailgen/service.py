@@ -5,16 +5,19 @@ import io
 import logging
 import secrets
 import time
+from datetime import timedelta
 from email import message_from_bytes, policy
 
 import httpx
 
 from .config import Settings
 from .db import Database
+from .db_history import HISTORY_COLUMNS
 from .domains import Resolver, diagnose, doh_resolver
 from .extract import extract
 from .generator import random_identity
 from .mailtm import PROVIDER as MAILTM, MailTm, MailTmError
+from .paging import Paged
 
 log = logging.getLogger("mailgen")
 
@@ -23,6 +26,17 @@ log = logging.getLogger("mailgen")
 DOMAIN_UNAVAILABLE = "This domain is switched off, broken or unknown"
 NO_USABLE_DOMAIN = "No usable mail domain left: all are switched off or broken"
 PROVIDER_DOWN = "The mail provider for this domain is not responding"
+
+# Expired addresses are deleted at most this often per process. Vercel runs no background job,
+# so the purge rides on API requests; expired addresses are hidden from the API in the meantime.
+PURGE_EVERY = 300.0
+HISTORY_CSV_LIMIT = 50_000
+
+
+def csv_safe(value) -> str:
+    """Neutralise CSV/formula injection when the file is opened in Excel."""
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
 
 
 class NoDomainAvailable(Exception):
@@ -41,6 +55,7 @@ class MailService:
         self.http = http or httpx.Client(timeout=10)
         self.resolve = resolver or doh_resolver(self.http)
         self.mailtm = mailtm or MailTm(self.http)
+        self._next_purge = 0.0
         for name in settings.domains:   # configured once; a domain an admin removed stays removed
             self.db.seed_domain(name)
 
@@ -56,8 +71,25 @@ class MailService:
             raise NoDomainAvailable(NO_USABLE_DOMAIN)
         return secrets.choice(usable)
 
+    def purge_expired(self, force: bool = False) -> int:
+        """Delete expired addresses (history rows stay). Throttled unless `force`; never raises."""
+        if not force and time.monotonic() < self._next_purge:
+            return 0
+        self._next_purge = time.monotonic() + PURGE_EVERY
+        try:
+            gone = self.db.purge_expired()
+        except Exception:   # housekeeping must never break the request it rides on
+            log.exception("Dọn địa chỉ hết hạn thất bại")
+            return 0
+        if gone:
+            log.info("Đã xoá %d địa chỉ hết hạn", gone)
+        return gone
+
     def create(self, count: int = 1, label: str = "", owner_id: int | None = None,
-               domain: str | None = None) -> list[dict]:
+               domain: str | None = None, ttl_days: int | None = None, owner_username: str = "") -> list[dict]:
+        """`ttl_days`: lifetime of the new addresses (default ADDRESS_TTL_DAYS); `owner_username`
+        is written to the history so the creator stays known even if the account is deleted."""
+        ttl = timedelta(days=ttl_days or self.settings.address_ttl_days)
         created, attempts, failing = [], 0, set()
         while len(created) < count:
             attempts += 1
@@ -83,7 +115,8 @@ class MailService:
                     log.warning("mail.tm lỗi khi tạo %s (%s): chuyển sang domain khác", address, exc)
                     failing.add(picked["name"])   # failover inside this request
                     continue
-            if self.db.add_address(address, name, label, owner_id):
+            if self.db.add_address(address, name, label, owner_id, ttl=ttl, provider=picked["provider"],
+                                   owner_username=owner_username):
                 if picked["provider"] == MAILTM:
                     self.db.add_provider_account(address, MAILTM, account_id, password)
                 created.append(self.db.get_address(address))
@@ -169,11 +202,13 @@ class MailService:
         )
 
     def messages(self, address: str) -> list[dict]:
+        return self.page_messages(address).items
+
+    def page_messages(self, address: str, limit: int | None = None, offset: int = 0) -> Paged:
+        """Fetch new mail first, then one page of the inbox (newest first) with codes and links."""
         self.sync(address)
-        return [
-            {**m, **extract(m["subject"], m["body_text"], m["body_html"])}
-            for m in self.db.list_messages(address)
-        ]
+        page = self.db.page_messages(address, limit, offset)
+        return Paged([{**m, **extract(m["subject"], m["body_text"], m["body_html"])} for m in page.items], page.total)
 
     def latest(self, address: str, wait: float = 0, interval: float = 1.0) -> dict | None:
         """Thư mới nhất; nếu chưa có thì chờ tối đa `wait` giây."""
@@ -228,12 +263,18 @@ class MailService:
         return self.db.list_domains()
 
     def export_csv(self, owner_id: int | None = None) -> str:
-        def safe(v: str) -> str:  # chống CSV/formula injection khi mở bằng Excel
-            return "'" + v if v.startswith(("=", "+", "-", "@", "\t", "\r")) else v
-
+        cols = ("address", "name", "label", "created_at", "expires_at")
         out = io.StringIO()
         writer = csv.writer(out)
-        writer.writerow(["address", "name", "label", "created_at"])
+        writer.writerow(cols)
         for a in self.db.list_addresses(owner_id=owner_id):
-            writer.writerow([safe(a[k]) for k in ("address", "name", "label", "created_at")])
+            writer.writerow([csv_safe(a[k]) for k in cols])
+        return out.getvalue()
+
+    def history_csv(self, query: str = "", status: str = "all") -> str:
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(HISTORY_COLUMNS)
+        for row in self.db.list_history(query, status, HISTORY_CSV_LIMIT, 0)["items"]:
+            writer.writerow([csv_safe(row[k]) for k in HISTORY_COLUMNS])
         return out.getvalue()

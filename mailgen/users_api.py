@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 
 from .auth import Principal, hash_key, hash_password, new_key, verify_password
+from .config import TTL_MAX_DAYS, TTL_MIN_DAYS
+from .paging import PageParams, envelope, page_params
 from .service import MailService
 
 USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
@@ -85,11 +87,17 @@ def build_users_router(service: MailService, current, admin_only) -> APIRouter:
     def me(p: Principal = Depends(current)):
         profile = db.get_user(p.user_id) if p.user_id else None
         return {"username": p.username, "role": p.role, "user": profile,
-                "auth_required": bool(service.settings.api_key) or db.has_users()}
+                "auth_required": bool(service.settings.api_key) or db.has_users(),
+                "ttl": {"default": service.settings.address_ttl_days, "min": TTL_MIN_DAYS, "max": TTL_MAX_DAYS}}
 
     @router.get("/users", dependencies=[Depends(admin_only)])
-    def list_users():
-        return db.list_users()
+    def list_users(pg: PageParams = Depends(page_params)):
+        return envelope(db.page_users(*pg), pg)
+
+    @router.get("/users/{user_id}", dependencies=[Depends(admin_only)])
+    def get_user(user_id: int):
+        """One user (the admin detail pane may show a user that is not on the current page)."""
+        return user_or_404(user_id)
 
     @router.post("/users", status_code=201, dependencies=[Depends(admin_only)])
     def create_user(req: NewUser):
@@ -133,8 +141,8 @@ def build_users_router(service: MailService, current, admin_only) -> APIRouter:
         return Response(status_code=204)
 
     @router.get("/users/{user_id}/keys")
-    def list_keys(user_id: int = Depends(self_or_admin)):
-        return db.list_keys(user_id)
+    def list_keys(user_id: int = Depends(self_or_admin), pg: PageParams = Depends(page_params)):
+        return envelope(db.page_keys(user_id, *pg), pg)
 
     @router.post("/users/{user_id}/keys", status_code=201)
     def create_key(req: NewKey, user_id: int = Depends(self_or_admin)):

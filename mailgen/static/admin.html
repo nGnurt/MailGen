@@ -24,6 +24,7 @@
   <div class="subbar" id="main" tabindex="-1">
     <nav class="tabs" role="tablist">
       <button type="button" role="tab" data-view="users" data-i18n="tabUsers"></button>
+      <button type="button" role="tab" data-view="history" data-i18n="tabHistory"></button>
       <button type="button" role="tab" data-view="system" data-i18n="tabSystem"></button>
       <button type="button" role="tab" data-view="account" data-i18n="tabAccount"></button>
     </nav>
@@ -39,7 +40,7 @@
         <div class="pane-head"><span data-i18n="users"></span><strong id="userTotal">0</strong></div>
         <div class="bulk"><span></span><button type="button" id="newUser" class="small" data-i18n="newUser"></button></div>
         <form id="userForm" class="form" hidden>
-          <label><span data-i18n="username"></span><input id="nu-username" name="username" autocapitalize="none" spellcheck="false" required maxlength="32" autocomplete="off"></label>
+          <label><span data-i18n="username"></span><input id="nu-username" name="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32" data-validate="username" autocomplete="off"></label>
           <label><span data-i18n="displayName"></span><input id="nu-name" name="display_name" maxlength="80"></label>
           <label><span data-i18n="email"></span><input id="nu-email" name="email" type="email" maxlength="120"></label>
           <label><span data-i18n="password"></span><input id="nu-password" name="password" type="password" minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="nuPwHint"><small id="nuPwHint" class="hint" data-i18n="pwHintOptional"></small></label>
@@ -55,6 +56,36 @@
         <div id="userDetail" class="right-body"></div>
       </section>
     </div>
+  </section>
+  <section id="view-history" class="view" hidden>
+    <section class="card wide history" aria-labelledby="hist-h">
+      <div class="card-head">
+        <h2 id="hist-h" data-i18n="tabHistory"></h2>
+        <div class="row"><button type="button" id="histCsv" class="small" data-i18n="csv"></button></div>
+      </div>
+      <p class="note" data-i18n="historyHelp"></p>
+      <form id="histForm" class="keybar" role="search">
+        <label><span data-i18n="search"></span>
+          <input id="histQ" name="q" type="search" maxlength="120" autocapitalize="none" spellcheck="false" data-i18n-ph="historyPh"></label>
+        <label class="fit"><span data-i18n="hStatus"></span>
+          <select id="histStatus" name="status">
+            <option value="all" data-i18n="allStatus"></option>
+            <option value="active" data-i18n="stActive"></option>
+            <option value="deleted" data-i18n="onlyDeleted"></option>
+          </select></label>
+        <div class="row"><button class="primary" data-i18n="searchBtn"></button></div>
+      </form>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="hist-h">
+        <table id="histTable" class="history-table">
+          <thead><tr>
+            <th scope="col" data-i18n="hAddress"></th><th scope="col" data-i18n="hCreator"></th>
+            <th scope="col" data-i18n="hCreated"></th><th scope="col" data-i18n="hExpires"></th>
+            <th scope="col" data-i18n="hStatus"></th><th scope="col" class="num" data-i18n="hMail"></th>
+          </tr></thead>
+          <tbody id="histBody"><tr><td colspan="6" class="note" data-i18n="loading"></td></tr></tbody>
+        </table>
+      </div>
+    </section>
   </section>
   <section id="view-system" class="view" hidden>
     <div class="stats">
@@ -77,13 +108,13 @@
       <ul id="domainList" class="domain-list"><li class="note" data-i18n="loading"></li></ul>
       <form id="domainForm" class="keybar">
         <label><span data-i18n="addDomain"></span>
-          <input id="newDomain" name="name" required maxlength="253" autocapitalize="none" spellcheck="false" data-i18n-ph="domainPh"></label>
+          <input id="newDomain" name="name" required maxlength="253" data-validate="domain" autocapitalize="none" spellcheck="false" data-i18n-ph="domainPh"></label>
         <div class="row"><button class="primary" data-i18n="add"></button></div>
       </form>
     </section>
     <form id="cleanupForm" class="card form">
       <h2 data-i18n="maintenance"></h2>
-      <label><span data-i18n="cleanupDays"></span><input id="cleanupDays" name="days" type="number" min="0" max="3650" value="7"></label>
+      <label><span data-i18n="cleanupDays"></span><input id="cleanupDays" name="days" type="number" required min="0" max="3650" value="7"></label>
       <div class="row"><button class="danger" data-i18n="cleanup"></button></div>
     </form>
     </div>
@@ -107,9 +138,11 @@
   </footer>
 </div>
 <script src="/static/core.js"></script>
+<script src="/static/forms.js"></script>
 <script src="/static/account.js"></script>
 <script src="/static/admin.js"></script>
 <script src="/static/domains.js"></script>
+<script src="/static/history.js"></script>
 <script>boot();</script>
 </body>
 </html>

@@ -127,7 +127,7 @@ def test_api_enable_is_admin_only_and_user_sees_provider(env):
     svc, _ = env
     c = TestClient(create_app(svc))
     assert c.post("/api/domains/mailtm").status_code == 200    # open mode = admin
-    names = {d["name"]: d["provider"] for d in c.get("/api/domains").json()}
+    names = {d["name"]: d["provider"] for d in c.get("/api/domains").json()["items"]}
     assert names == {"own.com": "", "free.tm": "mailtm"}
 
 

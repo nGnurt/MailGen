@@ -291,3 +291,43 @@ form[aria-busy=true] button{opacity:.6;transform:none;box-shadow:none}
 .credit a{color:var(--link);font-weight:700}
 /* Text for screen readers only */
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* ---- confirmation dialog (forms.js askConfirm) ---- */
+dialog.confirm{width:min(440px,calc(100vw - 2 * var(--sp-6)));padding:var(--sp-6);background:var(--surface);color:var(--text);
+  border:var(--bw) solid var(--edge);border-radius:var(--r-lg);box-shadow:var(--off-lg) var(--off-lg) 0 var(--shadow)}
+dialog.confirm::backdrop{background:rgb(5 8 20 / .55)}
+dialog.confirm[open]{animation:cf-in var(--dur) ease-out}
+dialog.confirm form{display:grid;gap:var(--sp-4)}
+dialog.confirm h2{margin:0;font-size:var(--fs-5);line-height:1.2}
+dialog.confirm p{margin:0;color:var(--text)}
+.cf-typed{display:grid;gap:var(--sp-1);font-size:var(--fs-2);font-weight:700}
+.cf-acts{display:flex;justify-content:flex-end;gap:var(--sp-2);flex-wrap:wrap}
+button.danger.solid{background:var(--coral);color:var(--on-accent);border-color:var(--edge)}
+button.danger.solid:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
+@keyframes cf-in{from{transform:translateY(8px)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){dialog.confirm[open]{animation:none}}
+
+/* ---- address history (admin) ---- */
+.keybar label.fit{flex:0 0 auto}
+.keybar select{min-height:44px;min-width:150px;background:var(--surface);color:var(--text);border:var(--bw) solid var(--edge);border-radius:var(--r);
+  padding:var(--sp-2) var(--sp-3);font:inherit;font-size:var(--fs-3);font-weight:400;text-transform:none;letter-spacing:0}
+.history .keybar{flex-wrap:wrap}
+.table-wrap{overflow-x:auto}
+.table-wrap:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
+.history-table{width:100%;border-collapse:collapse;font-size:var(--fs-2)}
+.history-table th{position:sticky;top:0;background:var(--sunk);text-align:left;font-size:var(--fs-1);font-weight:800;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--muted);padding:var(--sp-2) var(--sp-3);white-space:nowrap;border-bottom:var(--bw) solid var(--edge)}
+.history-table td{padding:var(--sp-2) var(--sp-3);border-bottom:1px solid color-mix(in srgb,var(--edge) 18%,transparent);vertical-align:top}
+.history-table tbody tr:hover{background:color-mix(in srgb,var(--sunk) 55%,transparent)}
+.history-table code{font:700 var(--fs-2) var(--font-mono);overflow-wrap:anywhere}
+.history-table .meta{display:block;color:var(--muted);font-size:var(--fs-1);margin-top:2px}
+.history-table td:nth-child(3),.history-table td:nth-child(4){white-space:nowrap;color:var(--muted)}
+.history-table .state{min-width:150px}
+.history-table .num{text-align:right;font-variant-numeric:tabular-nums}
+.history-table td.note{padding:var(--sp-4)}
+.pager{display:flex;justify-content:space-between;align-items:center;gap:var(--sp-3);flex-wrap:wrap;padding:var(--sp-3) var(--sp-4) var(--sp-4);
+  color:var(--muted);font-size:var(--fs-2);font-variant-numeric:tabular-nums}
+.pager .row{display:flex;gap:var(--sp-2)}
+.card.history{min-width:0}                       /* grid item: let the table scroll inside instead of widening the page */
+.history-table td:first-child{min-width:240px}
+@media (max-width:600px){.history .keybar label:first-child{flex-basis:100%}}

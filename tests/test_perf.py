@@ -17,7 +17,7 @@ def test_static_urls_carry_a_content_hash_and_are_cached_long(tmp_path):
     page = client.get("/login")
     assert page.headers["cache-control"] == "no-cache"
     urls = re.findall(r'"(/static/[\w.]+\?v=[0-9a-f]{10})"', page.text)
-    assert {u.split("?")[0] for u in urls} == {"/static/app.css", "/static/core.js", "/static/auth.js"}
+    assert {u.split("?")[0] for u in urls} == {"/static/app.css", "/static/core.js", "/static/forms.js", "/static/auth.js"}
     for url in urls:
         r = client.get(url)
         assert r.status_code == 200

@@ -1,7 +1,11 @@
 // Mailbox view: address list, bulk selection and inbox.
 let current = null;
-let items = [], lastIdx = -1;
-const selected = new Set();
+let items = [], lastIdx = -1;   // items: the addresses on the current page
+const selected = new Set();        // only ever holds addresses of the current page
+const listPager = makePager(() => load());
+const inboxPager = makePager(() => open(current));
+$('list').after(listPager.el);
+$('inbox').after(inboxPager.el);
 
 function updateBulk() {
   const n = selected.size;
@@ -22,7 +26,11 @@ function pickRow(i, checkbox, shift) {
   updateBulk();
 }
 function resetOpen(address) {
-  if (current === address) { current = null; $('title').textContent = t('pick'); $('inbox').replaceChildren(); }
+  if (current !== address) return;
+  current = null;
+  $('title').textContent = t('pick');
+  $('inbox').replaceChildren();
+  inboxPager.total = 0; inboxPager.offset = 0; inboxPager.render();
 }
 function addressRow(a, i) {
   const li = el('li', undefined, undefined, 'addr' + (a.address === current ? ' on' : ''));
@@ -38,13 +46,30 @@ function addressRow(a, i) {
   acts.append(
     el('button', t('copy'), () => copy(a.address), 'small'),
     el('button', t('del'), async () => {
-      if (!confirm(t('confirmDelOne', a.address))) return;
+      if (!await askConfirm({title: t('cfDelAddr'), message: t('confirmDelOne', a.address), confirm: t('del')})) return;
       await send('DELETE', '/addresses/' + encodeURIComponent(a.address));
       resetOpen(a.address);
       await load();
     }, 'small'));
-  li.append(box, name, el('span', a.name + (a.label ? ' · ' + a.label : ''), undefined, 'who'), acts);
+  const who = el('span', `${a.name}${a.label ? ' · ' + a.label : ''} · ${expiresText(a.expires_at)}`, undefined, 'who');
+  who.title = `${t('expiresAt')}: ${fmtDate(a.expires_at)}`;
+  li.append(box, name, who, acts);
   return li;
+}
+// "expires in 6 days" / "expires in 5 hours": addresses delete themselves when this runs out.
+function expiresText(iso) {
+  const left = new Date(iso) - Date.now(), hour = 3600e3;
+  if (left <= 0) return t('expiresNow');
+  return left >= 24 * hour ? t('expiresDays', Math.ceil(left / (24 * hour))) : t('expiresHours', Math.max(1, Math.ceil(left / hour)));
+}
+// Lifetime picker: the range and default come from the server (/api/me).
+function fillTtl() {
+  const ttl = me && me.ttl;
+  if (!ttl) return;
+  const keep = $('ttl').dataset.ready ? +$('ttl').value : ttl.default;   // keep the user's pick on re-render
+  const days = Array.from({length: ttl.max - ttl.min + 1}, (_, i) => ttl.min + i);
+  $('ttl').replaceChildren(...days.map(d => h('option', {value: d, selected: d === keep}, t('days', d))));
+  $('ttl').dataset.ready = '1';
 }
 function showLoading(box, tag = 'li') {
   if (!box.querySelector('[data-id], [data-address], article')) box.replaceChildren(el(tag, t('loading'), undefined, 'empty'));
@@ -52,10 +77,11 @@ function showLoading(box, tag = 'li') {
 async function load() {
   showLoading($('list'));
   $('list').setAttribute('aria-busy', 'true');
-  try { items = await getJson('/addresses'); } finally { $('list').removeAttribute('aria-busy'); }
+  try { items = (await fetchPage(listPager, '/addresses')).items; } finally { $('list').removeAttribute('aria-busy'); }
   const known = new Set(items.map(a => a.address));
-  for (const a of [...selected]) if (!known.has(a)) selected.delete(a);
-  $('total').textContent = items.length;
+  for (const a of [...selected]) if (!known.has(a)) selected.delete(a);   // another page: selection resets
+  lastIdx = -1;
+  $('total').textContent = listPager.total;
   $('list').replaceChildren(...(items.length ? items.map(addressRow) : [el('li', t('none'), undefined, 'empty')]));
   updateBulk();
 }
@@ -66,7 +92,9 @@ $('all').onchange = () => {
 };
 $('delSel').onclick = () => run(async () => {
   const targets = [...selected];
-  if (!targets.length || !confirm(t('confirmDel', targets.length))) return;
+  if (!targets.length) return;
+  if (!await askConfirm({title: t('cfDelSel'), message: t('confirmDel', targets.length),
+    confirm: t('delSel', targets.length)})) return;
   let deleted = 0;
   for (let i = 0; i < targets.length; i += 500) {
     const res = await (await send('POST', '/addresses/delete', {addresses: targets.slice(i, i + 500)})).json();
@@ -81,8 +109,12 @@ async function open(address) {
   const switching = current !== address;
   current = address;
   markCurrent($('list'), li => li.dataset.address === address);
-  if (switching) { $('title').textContent = address; $('inbox').replaceChildren(el('p', t('loading'), undefined, 'empty')); }
-  const msgs = await getJson('/addresses/' + encodeURIComponent(address) + '/messages');
+  if (switching) {
+    inboxPager.offset = 0;
+    $('title').textContent = address;
+    $('inbox').replaceChildren(el('p', t('loading'), undefined, 'empty'));
+  }
+  const msgs = (await fetchPage(inboxPager, '/addresses/' + encodeURIComponent(address) + '/messages')).items;
   if (current !== address) return;
   $('title').textContent = address;
   $('inbox').replaceChildren(...(msgs.length ? msgs.map(m => {
@@ -101,7 +133,9 @@ async function open(address) {
 $('f').onsubmit = e => {
   e.preventDefault();
   submitForm($('f'), async () => {
-    await send('POST', '/addresses', {count: +$('count').value, label: $('label').value, domain: $('domain').value || null});
+    await send('POST', '/addresses', {count: +$('count').value, label: $('label').value, domain: $('domain').value || null,
+      ttl_days: +$('ttl').value || null});
+    listPager.offset = 0;   // newest first: the new addresses are on the first page
     await load();
   });
 };
@@ -111,8 +145,10 @@ $('csv').onclick = () => run(async () => {
   a.download = 'addresses.csv'; a.click(); URL.revokeObjectURL(a.href);
 });
 // Domain picker: "Automatic" spreads over healthy domains and skips broken ones (failover).
+// A dropdown needs every choice at once, so it asks for one large page instead of the default 5.
+const MAX_DOMAINS = 100;
 async function loadDomains() {
-  const domains = await getJson('/domains');
+  const domains = (await getJson(`/domains?limit=${MAX_DOMAINS}`)).items;
   const keep = $('domain').value;
   $('domain').replaceChildren(h('option', {value: ''}, t('domainAuto')),
     ...domains.map(d => h('option', {value: d.name, selected: d.name === keep},
@@ -120,9 +156,10 @@ async function loadDomains() {
   $('domainField').hidden = domains.length < 2;   // one domain: nothing to choose
   $('credit').hidden = !domains.some(d => d.provider === 'mailtm');   // mail.tm terms: visible link back
 }
-viewLoaders.mail = async () => { await Promise.all([load(), loadDomains()]); if (current) await open(current); };
+viewLoaders.mail = async () => { fillTtl(); await Promise.all([load(), loadDomains()]); if (current) await open(current); };
 $('refresh').onclick = () => busyClick($('refresh'), viewLoaders.mail);
 langHooks.push(() => {
+  listPager.render(); inboxPager.render();
   $('delSel').textContent = t('delSel', selected.size);
   if (!current) $('title').textContent = t('pick');
   if (ready && view === 'mail') run(viewLoaders.mail);

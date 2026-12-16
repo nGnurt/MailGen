@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from .auth import hash_password
-from .config import Settings
+from .config import TTL_MAX_DAYS, TTL_MIN_DAYS, Settings
 from .db import Database
 from .sql_pg import is_postgres_url
 from .mailtm import MailTmError
@@ -52,6 +52,8 @@ def main(argv=None, service: MailService | None = None) -> int:
     new.add_argument("-n", "--count", type=int, default=1, choices=range(1, 101), metavar="1-100")
     new.add_argument("-l", "--label", default="")
     new.add_argument("-d", "--domain", help="domain cụ thể (mặc định: chọn ngẫu nhiên domain còn hoạt động)")
+    new.add_argument("-t", "--ttl", type=int, choices=range(TTL_MIN_DAYS, TTL_MAX_DAYS + 1),
+                     metavar=f"{TTL_MIN_DAYS}-{TTL_MAX_DAYS}", help="số ngày trước khi địa chỉ tự xoá")
     dom = sub.add_parser("domains", help="liệt kê domain và tình trạng")
     dom.add_argument("--check", action="store_true", help="kiểm tra lại MX trước khi liệt kê")
     dom.add_argument("--mailtm", action="store_true", help="thêm các domain miễn phí của mail.tm")
@@ -64,6 +66,11 @@ def main(argv=None, service: MailService | None = None) -> int:
             c.add_argument("-w", "--wait", type=float, default=30)
     sub.add_parser("export", help="xuất CSV").add_argument("file")
     sub.add_parser("cleanup", help="xoá dữ liệu cũ").add_argument("--days", type=int, default=7)
+    sub.add_parser("purge", help="xoá ngay các địa chỉ đã hết hạn (lịch sử vẫn giữ)")
+    his = sub.add_parser("history", help="lịch sử mọi địa chỉ đã tạo, kể cả đã xoá")
+    his.add_argument("-q", "--query", default="", help="tìm theo địa chỉ, người tạo hoặc nhãn")
+    his.add_argument("--status", choices=("all", "active", "deleted"), default="all")
+    his.add_argument("-n", "--limit", type=int, default=50)
     sub.add_parser("import-sqlite", help="chép toàn bộ dữ liệu từ file SQLite vào database đang dùng"
                    " (DATABASE_URL, vd. Supabase)").add_argument("file", help="vd. mailgen.db")
     usr = sub.add_parser("user", help="tạo người dùng hoặc đặt lại mật khẩu (mật khẩu: biến MAILGEN_PASSWORD hoặc hỏi)")
@@ -83,7 +90,8 @@ def main(argv=None, service: MailService | None = None) -> int:
 def _run(p: argparse.ArgumentParser, args, svc: MailService) -> int:
     if args.cmd == "new":
         try:
-            created = svc.create(args.count, args.label, domain=args.domain and args.domain.lower())
+            created = svc.create(args.count, args.label, domain=args.domain and args.domain.lower(),
+                                 ttl_days=args.ttl, owner_username="cli")
         except NoDomainAvailable:
             print("Không tạo được: domain này đang tắt/hỏng, hoặc không còn domain nào dùng được "
                   "(xem: python -m mailgen.cli domains --check)", file=sys.stderr)
@@ -124,7 +132,14 @@ def _run(p: argparse.ArgumentParser, args, svc: MailService) -> int:
     elif args.cmd == "cleanup":
         if args.days < 0:
             p.error("--days phải >= 0")
-        print(f"Đã xoá {svc.db.cleanup(args.days)} địa chỉ")
+        print(f"Đã xoá {svc.db.cleanup(args.days, 'cli')} địa chỉ")
+    elif args.cmd == "purge":
+        print(f"Đã xoá {svc.purge_expired(force=True)} địa chỉ hết hạn")
+    elif args.cmd == "history":
+        for h in svc.db.list_history(args.query, args.status, max(1, args.limit))["items"]:
+            state = f"xoá {h['deleted_at'][:16]} ({h['delete_reason']}, {h['deleted_by'] or '-'})" \
+                if h["deleted_at"] else f"hết hạn {h['expires_at'][:16]}"
+            print(f"{h['address']}\t{h['owner_username'] or '-'}\t{h['created_at'][:16]}\t{state}")
     return 0
 
 

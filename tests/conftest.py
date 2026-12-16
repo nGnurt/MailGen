@@ -29,7 +29,7 @@ def postgres_backend(monkeypatch):
         return
     db = _pg_database()
     with db.connect() as c:
-        c.execute("TRUNCATE sessions, provider_accounts, messages, addresses, api_keys, users, domains"
+        c.execute("TRUNCATE sessions, provider_accounts, messages, addresses, api_keys, users, domains, address_history"
                   " RESTART IDENTITY CASCADE")
     monkeypatch.setattr("mailgen.service.Database", lambda _target: db)
     yield

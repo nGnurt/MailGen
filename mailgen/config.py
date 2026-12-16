@@ -19,6 +19,9 @@ def check_domain_name(name: str) -> str:
     return name
 
 
+# Every address expires: after this many days it (and its mail) is deleted; only a history row stays.
+TTL_MIN_DAYS, TTL_MAX_DAYS = 7, 10
+
 SERVERLESS_DB = "/tmp/mailgen.db"   # only writable place on Vercel; wiped when the instance is recycled
 
 
@@ -32,6 +35,7 @@ class Settings:
     api_key: str = ""
     ingest_token: str = ""
     domain_check_hours: float = 6         # DOMAIN_CHECK_HOURS: 0 turns the periodic MX check off
+    address_ttl_days: int = TTL_MIN_DAYS  # ADDRESS_TTL_DAYS: default lifetime of a new address (7-10)
 
     @property
     def database(self) -> str:
@@ -45,6 +49,8 @@ class Settings:
         object.__setattr__(self, "domain", names[0] if names else "")
         if self.domain_check_hours < 0:
             raise ValueError("DOMAIN_CHECK_HOURS phải >= 0")
+        if not TTL_MIN_DAYS <= self.address_ttl_days <= TTL_MAX_DAYS:
+            raise ValueError(f"ADDRESS_TTL_DAYS phải từ {TTL_MIN_DAYS} đến {TTL_MAX_DAYS}")
         # Nhận thư từ Cloudflare nghĩa là app lộ ra Internet -> bắt buộc khoá API quản lý.
         if self.ingest_token and not self.api_key:
             raise ValueError("Đã đặt INGEST_TOKEN thì phải đặt cả API_KEY")
@@ -64,4 +70,5 @@ class Settings:
             api_key=env("API_KEY", ""),
             ingest_token=env("INGEST_TOKEN", ""),
             domain_check_hours=float(env("DOMAIN_CHECK_HOURS", 0 if serverless else cls.domain_check_hours)),
+            address_ttl_days=int(env("ADDRESS_TTL_DAYS", cls.address_ttl_days)),
         )

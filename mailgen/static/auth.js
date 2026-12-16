@@ -28,8 +28,6 @@ $('keyForm')?.addEventListener('submit', e => {
 $('registerForm')?.addEventListener('submit', e => {
   e.preventDefault();
   submitForm(e.currentTarget, async () => {
-    if ($('password').value.length < PASSWORD_MIN) throw fieldErr(t('pwShort', PASSWORD_MIN), 'password');
-    if ($('password').value !== $('password2').value) throw fieldErr(t('pwMismatch'), 'password2');
     const res = await post('/register', {
       username: $('username').value, display_name: $('name').value,
       email: $('email').value, password: $('password').value,

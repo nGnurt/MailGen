@@ -99,8 +99,8 @@ def test_domain_api_permissions_and_second_domain_receives_mail(tmp_path):
     assert c.post("/api/domains", json={"name": "c.com"}, headers=root).status_code == 409
 
     assert c.patch("/api/domains/a.com", json={"active": False}, headers=root).json()["active"] is False
-    assert c.get("/api/domains", headers=ann).json() == [{"name": "b.com", "provider": ""}]
-    assert "status" in c.get("/api/domains", headers=root).json()[0]
+    assert c.get("/api/domains", headers=ann).json()["items"] == [{"name": "b.com", "provider": ""}]
+    assert "status" in c.get("/api/domains", headers=root).json()["items"][0]
     assert c.post("/api/addresses", json={"domain": "a.com"}, headers=ann).status_code == 409
 
     address = c.post("/api/addresses", json={}, headers=ann).json()[0]["address"]
@@ -108,7 +108,7 @@ def test_domain_api_permissions_and_second_domain_receives_mail(tmp_path):
     raw = b"From: x@y.z\r\nSubject: Code 123456\r\n\r\nYour code is 123456"
     stored = c.post("/ingest", content=raw, headers={"x-ingest-token": "tok", "x-rcpt-to": address})
     assert stored.json() == {"stored": True}
-    b = next(d for d in c.get("/api/domains", headers=root).json() if d["name"] == "b.com")
+    b = next(d for d in c.get("/api/domains", headers=root).json()["items"] if d["name"] == "b.com")
     assert b["address_count"] == 1 and b["last_mail_at"]
     assert c.delete("/api/domains/c.com", headers=root).status_code == 204
     assert c.post("/api/domains/check", headers=ann).status_code == 403

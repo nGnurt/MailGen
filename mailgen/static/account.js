@@ -36,6 +36,12 @@ function profileForm(user, {admin, onSaved, onDeleted}) {
     ...['user', 'admin'].map(r => h('option', {value: r, selected: r === user.role}, roleLabel(r))));
   const active = h('input', {type: 'checkbox', checked: user.active, disabled: !admin});
   const save = async () => {
+    // Taking access away (admin -> user, or switching the account off) asks first.
+    const losses = [
+      admin && user.role === 'admin' && role.value !== 'admin' && t('confirmDemote', user.username),
+      admin && user.active && !active.checked && t('confirmDisable', user.username),
+    ].filter(Boolean);
+    if (losses.length && !await askConfirm({title: t('cfChanges'), message: losses.join(' '), confirm: t('save')})) return;
     const body = {display_name: name.value, email: email.value, ...(admin && {role: role.value, active: active.checked})};
     const saved = await (await send('PATCH', `/users/${user.id}`, body)).json();
     await onSaved(saved);
@@ -80,11 +86,12 @@ function segmented(panels, state) {
 function passwordForm(user, {reset = false} = {}) {
   const cur = h('input', {name: 'current_password', type: 'password', maxLength: 200, autocomplete: 'current-password', required: true});
   const pw = h('input', {name: 'new_password', type: 'password', minLength: PASSWORD_MIN, maxLength: 200, autocomplete: 'new-password', required: true});
-  const pw2 = h('input', {name: 'password2', type: 'password', maxLength: 200, autocomplete: 'new-password', required: true});
+  const pw2 = h('input', {name: 'password2', type: 'password', maxLength: 200, autocomplete: 'new-password', required: true,
+    'data-match': 'new_password'});
   const askCurrent = !reset && user.has_password;
   const form = h('form', {class: 'form pwform', onsubmit: async () => {
-    if (pw.value.length < PASSWORD_MIN) throw fieldErr(t('pwShort', PASSWORD_MIN), 'new_password');
-    if (pw.value !== pw2.value) throw fieldErr(t('pwMismatch'), 'password2');
+    if (reset && !await askConfirm({title: t('cfResetPw'), message: t('confirmResetPw', user.username),
+      confirm: t('resetPassword')})) return;
     await send('POST', `/users/${user.id}/password`, {current_password: askCurrent ? cur.value : '', new_password: pw.value});
     form.reset();
     say(t(reset ? 'pwReset' : 'pwChanged'), true);
@@ -99,10 +106,11 @@ function mountKeys(root, userId) {
   const nameInput = h('input', {name: 'name', maxLength: 60});
   const banner = h('div');
   const list = h('ul', {class: 'keys'});
+  const pager = makePager(() => refresh());
 
   async function refresh() {
     if (!list.children.length) list.replaceChildren(h('li', {class: 'note'}, t('loading')));
-    const keys = await getJson(`/users/${userId}/keys`);
+    const keys = (await fetchPage(pager, `/users/${userId}/keys`)).items;
     list.replaceChildren(...(keys.length ? keys.map(keyRow) : [h('li', {class: 'note'}, t('noKeys'))]));
   }
   function keyRow(k) {
@@ -112,7 +120,8 @@ function mountKeys(root, userId) {
         dead && h('span', {class: 'badge off'}, t('revokedBadge'))),
       h('div', {class: 'meta'}, `${t('createdAt')}: ${fmtDate(k.created_at)} · ${t('lastUsed')}: ${fmtDate(k.last_used_at)}`),
       !dead && h('button', {type: 'button', class: 'small', onclick: async () => {
-        if (!confirm(t('confirmRevoke'))) return;
+        if (!await askConfirm({title: t('cfRevoke'), message: `${k.name || k.prefix + '…'}: ${t('confirmRevoke')}`,
+          confirm: t('revoke')})) return;
         await send('DELETE', `/users/${userId}/keys/${k.id}`);
         await refresh();
       }}, t('revoke')));
@@ -125,10 +134,11 @@ function mountKeys(root, userId) {
     const created = await (await send('POST', `/users/${userId}/keys`, {name: nameInput.value})).json();
     nameInput.value = '';
     showNewKey(created.key);
+    pager.offset = 0;   // newest first: the new key is on the first page
     await refresh();
   }}, field('keyName', nameInput), h('button', {class: 'primary', type: 'submit'}, t('createKey')));
 
-  root.replaceChildren(bar, banner, list);
+  root.replaceChildren(bar, banner, list, pager.el);
   run(refresh);
   return {showNewKey};
 }

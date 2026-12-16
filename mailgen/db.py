@@ -3,8 +3,13 @@ from contextlib import contextmanager
 from datetime import timedelta
 
 from .db_domains import DomainStore
+from .db_history import BACKFILL_HISTORY, CLEANUP, DELETED, SQLITE_DOMAIN, HistoryStore
+from .paging import Paged, paginate
 from .sql_pg import PostgresBackend, is_postgres_url
-from .timeutil import now
+from .timeutil import now, shift
+
+# Lifetime given to addresses created before addresses had one (same as the Postgres migration).
+LEGACY_TTL = timedelta(days=7)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS addresses (
@@ -63,6 +68,23 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS address_history (   -- one row per address ever created; never deleted
+    id             INTEGER PRIMARY KEY,
+    address        TEXT NOT NULL,
+    domain         TEXT NOT NULL,
+    provider       TEXT NOT NULL DEFAULT '',
+    label          TEXT NOT NULL DEFAULT '',
+    owner_id       INTEGER,                      -- no foreign key: the row outlives the user
+    owner_username TEXT NOT NULL DEFAULT '',     -- creator's name at the time
+    created_at     TEXT NOT NULL,
+    expires_at     TEXT NOT NULL,
+    deleted_at     TEXT,
+    delete_reason  TEXT NOT NULL DEFAULT '',     -- expired | deleted | cleanup
+    deleted_by     TEXT NOT NULL DEFAULT '',
+    message_count  INTEGER NOT NULL DEFAULT 0    -- mail it held when it was removed
+);
+CREATE INDEX IF NOT EXISTS idx_history_created ON address_history(created_at);
+CREATE INDEX IF NOT EXISTS idx_history_address ON address_history(address);
 """
 
 USER_FIELDS = ("display_name", "email", "role", "active")
@@ -73,7 +95,8 @@ USER_SELECT = (
     " (SELECT COUNT(*) FROM addresses a WHERE a.owner_id = u.id) AS address_count"
     " FROM users u")
 # Copy order for `import_from`: parents before the rows that reference them.
-TABLES = ("users", "api_keys", "addresses", "messages", "domains", "provider_accounts", "sessions")
+TABLES = ("users", "api_keys", "addresses", "messages", "domains", "provider_accounts", "sessions",
+          "address_history")
 
 
 class SqliteBackend:
@@ -104,9 +127,19 @@ class SqliteBackend:
 
 def _sqlite_schema(c) -> None:
     """Create the tables, and add columns that older mailgen.db files do not have yet."""
+    had_history = c.execute("SELECT 1 FROM sqlite_master WHERE name = 'address_history'").fetchone()
     c.executescript(SCHEMA)
-    if "owner_id" not in {r["name"] for r in c.execute("PRAGMA table_info(addresses)")}:
+    address_cols = {r["name"] for r in c.execute("PRAGMA table_info(addresses)")}
+    if "owner_id" not in address_cols:
         c.execute("ALTER TABLE addresses ADD COLUMN owner_id INTEGER")
+    if "expires_at" not in address_cols:   # older addresses get the default lifetime from their creation
+        c.execute("ALTER TABLE addresses ADD COLUMN expires_at TEXT")
+        for r in c.execute("SELECT address, created_at FROM addresses").fetchall():
+            c.execute("UPDATE addresses SET expires_at = ? WHERE address = ?",
+                      (shift(r["created_at"], LEGACY_TTL), r["address"]))
+    c.execute("CREATE INDEX IF NOT EXISTS idx_addresses_expires ON addresses(expires_at)")
+    if not had_history:
+        c.execute(BACKFILL_HISTORY.format(domain=SQLITE_DOMAIN))
     if "password_hash" not in {r["name"] for r in c.execute("PRAGMA table_info(users)")}:
         c.execute("ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''")
     domain_cols = {r["name"] for r in c.execute("PRAGMA table_info(domains)")}
@@ -117,7 +150,7 @@ def _sqlite_schema(c) -> None:
     c.execute("CREATE INDEX IF NOT EXISTS idx_addresses_owner ON addresses(owner_id)")
 
 
-class Database(DomainStore):
+class Database(DomainStore, HistoryStore):
     """All storage. `target` is a SQLite file path, or a postgres:// URL (e.g. Supabase)."""
 
     def __init__(self, target: str):
@@ -148,48 +181,61 @@ class Database(DomainStore):
             self.backend.reset_identities(dst)
         return counts
 
-    def add_address(self, address: str, name: str, label: str, owner_id: int | None = None) -> bool:
-        with self.connect() as c:
+    def add_address(self, address: str, name: str, label: str, owner_id: int | None = None, *,
+                    ttl: timedelta = LEGACY_TTL, provider: str = "", owner_username: str = "") -> bool:
+        """Stores the address with its expiry and logs it in the history (one transaction)."""
+        created = now()
+        row = {"address": address, "label": label, "owner_id": owner_id, "created_at": created,
+               "expires_at": shift(created, ttl), "provider": provider, "owner_username": owner_username}
+        with self.connect(atomic=True) as c:
             cur = c.execute(
-                "INSERT OR IGNORE INTO addresses (address, name, label, created_at, owner_id)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (address, name, label, now(), owner_id),
+                "INSERT OR IGNORE INTO addresses (address, name, label, created_at, owner_id, expires_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (address, name, label, created, owner_id, row["expires_at"]),
             )
-            return cur.rowcount == 1
+            if cur.rowcount != 1:
+                return False
+            self._log_created(c, row)
+            return True
 
     def get_address(self, address: str):
+        """The address if it exists and has not expired yet (expired ones only wait to be purged)."""
         with self.connect() as c:
-            row = c.execute("SELECT * FROM addresses WHERE address = ?", (address,)).fetchone()
+            row = c.execute("SELECT * FROM addresses WHERE address = ? AND expires_at > ?",
+                            (address, now())).fetchone()
             return dict(row) if row else None
 
-    def list_addresses(self, label: str | None = None, owner_id: int | None = None):
-        """`owner_id=None` lists everything; pass an id to see only that user's addresses."""
-        where, args = [], []
+    def list_addresses(self, label: str | None = None, owner_id: int | None = None) -> list[dict]:
+        return self.page_addresses(label, owner_id).items
+
+    def page_addresses(self, label: str | None = None, owner_id: int | None = None,
+                       limit: int | None = None, offset: int = 0) -> Paged:
+        """Newest first. `owner_id=None` lists everything; pass an id to see only that user's."""
+        where, args = ["expires_at > ?"], [now()]
         if label is not None:
             where.append("label = ?")
             args.append(label)
         if owner_id is not None:
             where.append("owner_id = ?")
             args.append(owner_id)
-        sql = "SELECT * FROM addresses" + (" WHERE " + " AND ".join(where) if where else "")
+        sql = "SELECT * FROM addresses WHERE " + " AND ".join(where) + " ORDER BY created_at DESC, address"
         with self.connect() as c:
-            return [dict(r) for r in c.execute(sql + " ORDER BY created_at DESC", args)]
+            return paginate(c, sql, args, limit, offset)
 
-    def delete_address(self, address: str) -> bool:
-        with self.connect() as c:
-            return c.execute("DELETE FROM addresses WHERE address = ?", (address,)).rowcount == 1
+    def delete_address(self, address: str, actor: str = "") -> bool:
+        with self.connect(atomic=True) as c:
+            return self._remove(c, "address = ?", [address], DELETED, actor) == 1
 
-    def delete_addresses(self, addresses: list[str], owner_id: int | None = None) -> int:
+    def delete_addresses(self, addresses: list[str], owner_id: int | None = None, actor: str = "") -> int:
         """One statement for the whole batch (the API caps it at 500 addresses)."""
         unique = list(dict.fromkeys(addresses))
         if not unique:
             return 0
-        sql = f"DELETE FROM addresses WHERE address IN ({', '.join('?' * len(unique))})"  # noqa: S608 - only ?s
-        args = unique
+        where, args = f"address IN ({', '.join('?' * len(unique))})", list(unique)
         if owner_id is not None:
-            sql, args = sql + " AND owner_id = ?", [*unique, owner_id]
-        with self.connect() as c:
-            return c.execute(sql, args).rowcount
+            where, args = where + " AND owner_id = ?", [*unique, owner_id]
+        with self.connect(atomic=True) as c:
+            return self._remove(c, where, args, DELETED, actor)
 
     def add_message(self, source_id, address, sender, subject, text, html, received_at=None) -> bool:
         with self.connect() as c:
@@ -206,19 +252,18 @@ class Database(DomainStore):
                 "SELECT 1 FROM messages WHERE source_id = ? AND address = ?", (source_id, address)
             ).fetchone() is not None
 
-    def list_messages(self, address: str):
-        with self.connect() as c:
-            return [dict(r) for r in c.execute(
-                "SELECT * FROM messages WHERE address = ? ORDER BY received_at DESC, id DESC",
-                (address,),
-            )]
+    def list_messages(self, address: str) -> list[dict]:
+        return self.page_messages(address).items
 
-    def cleanup(self, days: int) -> int:
-        """Xoá địa chỉ (kèm thư) được tạo cách đây quá `days` ngày."""
+    def page_messages(self, address: str, limit: int | None = None, offset: int = 0) -> Paged:
         with self.connect() as c:
-            return c.execute(
-                "DELETE FROM addresses WHERE created_at <= ?", (now(-timedelta(days=days)),)
-            ).rowcount
+            return paginate(c, "SELECT * FROM messages WHERE address = ? ORDER BY received_at DESC, id DESC",
+                            [address], limit, offset)
+
+    def cleanup(self, days: int, actor: str = "") -> int:
+        """Xoá địa chỉ (kèm thư) được tạo cách đây quá `days` ngày."""
+        with self.connect(atomic=True) as c:
+            return self._remove(c, "created_at <= ?", [now(-timedelta(days=days))], CLEANUP, actor)
 
     # --- users -------------------------------------------------------------------------
     def create_user(self, username: str, display_name: str, email: str, role: str,
@@ -246,8 +291,19 @@ class Database(DomainStore):
             return self._user(c, user_id)
 
     def list_users(self) -> list[dict]:
+        return self.page_users().items
+
+    def page_users(self, limit: int | None = None, offset: int = 0) -> Paged:
         with self.connect() as c:
-            return [self._public_user(r) for r in c.execute(USER_SELECT + " ORDER BY u.created_at, u.id")]
+            return paginate(c, USER_SELECT + " ORDER BY u.created_at DESC, u.id DESC", [], limit, offset, self._public_user)
+
+    def user_stats(self) -> dict:
+        """Totals for the admin dashboard, without loading any list."""
+        with self.connect() as c:
+            return dict(c.execute(
+                "SELECT (SELECT COUNT(*) FROM users) AS users,"
+                " (SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1) AS admins,"
+                " (SELECT COUNT(*) FROM addresses WHERE expires_at > ?) AS addresses", (now(),)).fetchone())
 
     def has_users(self) -> bool:
         with self.connect() as c:
@@ -289,10 +345,13 @@ class Database(DomainStore):
         return dict(row) if row else None
 
     def list_keys(self, user_id: int) -> list[dict]:
+        return self.page_keys(user_id).items
+
+    def page_keys(self, user_id: int, limit: int | None = None, offset: int = 0) -> Paged:
+        """Newest first; revoked keys are listed too (marked by revoked_at)."""
         with self.connect() as c:
-            return [dict(r) for r in c.execute(
-                "SELECT id, user_id, name, prefix, created_at, last_used_at, revoked_at"
-                " FROM api_keys WHERE user_id = ? ORDER BY id DESC", (user_id,))]
+            return paginate(c, "SELECT id, user_id, name, prefix, created_at, last_used_at, revoked_at"
+                               " FROM api_keys WHERE user_id = ? ORDER BY created_at DESC, id DESC", [user_id], limit, offset)
 
     def revoke_key(self, user_id: int, key_id: int) -> bool:
         with self.connect() as c:

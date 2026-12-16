@@ -38,7 +38,7 @@ def test_bulk_delete(tmp_path):
     items = [i["address"] for i in client.post("/api/addresses", json={"count": 5}).json()]
     body = {"addresses": [items[0].upper(), items[1], items[1], "ghost@test.local"]}
     assert client.post("/api/addresses/delete", json=body).json() == {"deleted": 2}
-    assert len(client.get("/api/addresses").json()) == 3
+    assert len(client.get("/api/addresses").json()["items"]) == 3
     assert client.post("/api/addresses/delete", json={"addresses": []}).status_code == 422
 
 

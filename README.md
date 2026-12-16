@@ -28,6 +28,7 @@ Thử nhanh:
 | MAIL_DOMAIN | (trống) | domain riêng của địa chỉ sinh ra (một domain). Không đặt gì thì dùng domain thêm trên trang admin hoặc mail.tm |
 | MAIL_DOMAINS | (trống) | nhiều domain, cách nhau bởi dấu phẩy; nếu đặt thì thay cho `MAIL_DOMAIN` |
 | DOMAIN_CHECK_HOURS | 6 | chu kỳ kiểm tra MX của các domain; `0` = tắt kiểm tra định kỳ |
+| ADDRESS_TTL_DAYS | 7 | số ngày một địa chỉ mới tồn tại trước khi tự xoá (7–10); người tạo có thể chọn khác trong khoảng này |
 | DB_PATH | mailgen.db | file SQLite |
 | DATABASE_URL | (trống) | Postgres/Supabase `postgresql://…`; khi có thì dùng thay cho `DB_PATH` |
 | MAILPIT_URL | http://localhost:8025 | để trống nếu không dùng Mailpit |
@@ -46,6 +47,24 @@ Thử nhanh:
 - Key lưu dạng băm SHA-256, gửi trong header `X-API-Key`. Endpoint: `/api/me`, `/api/users`, `/api/users/{id}/keys` (xem `/docs`).
 
 CLI và server phải dùng cùng `DB_PATH` (hoặc cùng `DATABASE_URL`).
+
+## Phân trang
+
+Mọi API GET trả danh sách đều phân trang, **mặc định 5 mục mỗi lần gọi**. Gồm:
+- `/api/addresses`, `/api/addresses/{a}/messages`;
+- `/api/users`, `/api/users/{id}/keys`;
+- `/api/domains`, `/api/history`.
+
+Kết quả luôn có dạng:
+
+    {"items": [...], "total": 23, "limit": 5, "offset": 0}
+
+- `?offset=5` lấy trang kế tiếp. `?limit=` đổi số mục mỗi trang, từ 1 đến 100 (giao diện chỉ dùng 100 cho ô chọn domain).
+- `/api/domains` của admin có thêm `usable` (số domain còn dùng được) và `mailtm`, tính trên **mọi** trang.
+- Số liệu tổng cho trang Hệ thống lấy từ `GET /api/stats`, không cần tải cả danh sách.
+- Danh sách và tổng số lấy trong một câu SQL, nên phân trang không tốn thêm lượt gọi database.
+
+`POST` (tạo địa chỉ, kiểm tra domain…), `/latest` và các file CSV vẫn trả đầy đủ như trước.
 
 ## Nhiều domain và dự phòng khi domain hỏng
 
@@ -122,11 +141,29 @@ Vercel tìm biến FastAPI `app` trong `app.py` ở thư mục gốc. File này 
 
 `DOMAIN_CHECK_HOURS` mặc định là `0` trên Vercel, vì serverless không giữ tiến trình chạy nền. Muốn kiểm tra MX, bấm "Kiểm tra ngay" trên trang admin.
 
+## Hết hạn địa chỉ và lịch sử
+
+Mỗi địa chỉ có hạn dùng 7–10 ngày: mặc định `ADDRESS_TTL_DAYS`, hoặc chọn ở ô "Hết hạn sau" khi tạo,
+hoặc gửi `ttl_days` trong `POST /api/addresses`.
+- Hết hạn là địa chỉ ngừng hoạt động ngay: không còn trong danh sách, không xem được thư, thư mới tới bị bỏ.
+- Sau đó địa chỉ bị xoá hẳn khỏi database cùng toàn bộ thư. Việc xoá chạy kèm các request API, tối đa
+  5 phút một lần, vì Vercel không có tiến trình chạy nền. Muốn xoá ngay: `python -m mailgen.cli purge`.
+
+Bảng `address_history` giữ lại một dòng cho mọi địa chỉ từng tạo, kể cả sau khi địa chỉ bị xoá. Dòng đó
+ghi địa chỉ, domain, nhãn, người tạo, ngày tạo, hạn dùng, ngày xoá, lý do (`expired` / `deleted` / `cleanup`),
+người xoá và số thư lúc xoá. Tên người tạo được lưu lại tại thời điểm tạo, nên vẫn còn sau khi tài khoản bị xoá.
+- Admin xem ở tab **Lịch sử**: tìm theo địa chỉ, người tạo hoặc nhãn, lọc trạng thái, xuất CSV.
+- Qua API: `GET /api/history?q=&status=all|active|deleted&limit=&offset=` và `GET /api/history.csv`.
+- Qua CLI: `python -m mailgen.cli history -q ann --status deleted`.
+
+Database đang có dữ liệu được nâng cấp tự động ở lần khởi động đầu: địa chỉ cũ nhận hạn = ngày tạo + 7 ngày
+và được ghi vào lịch sử.
+
 ## Dọn dữ liệu
 
     python -m mailgen.cli cleanup --days 7
 
-Lệnh này xoá trong SQLite của app, không xoá thư gốc trong Mailpit.
+Lệnh này xoá trong database của app (lịch sử vẫn giữ, ghi lý do `cleanup`), không xoá thư gốc trong Mailpit.
 
 ## Test
 

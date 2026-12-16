@@ -18,7 +18,10 @@ function h(tag, props = {}, ...kids) {
       ev.stopPropagation();
       tag === 'button' ? busyClick(e, () => v(ev)) : run(() => v(ev));
     };
-    else if (k === 'onsubmit') e.onsubmit = ev => { ev.preventDefault(); submitForm(e, () => v(ev)); };
+    else if (k === 'onsubmit') {
+      e.noValidate = true;   // forms.js validates instead of the browser bubbles
+      e.onsubmit = ev => { ev.preventDefault(); submitForm(e, () => v(ev)); };
+    }
     else if (k in e) e[k] = v;
     else e.setAttribute(k, v);
   }
@@ -57,7 +60,7 @@ const SERVER_ERRORS = {
   'User not found': 'errNotFound', 'Không tìm thấy địa chỉ': 'errNotFound', 'Key not found or already revoked': 'errNotFound',
 };
 const FIELD_LABELS = {username: 'username', password: 'password', new_password: 'newPassword', display_name: 'displayName',
-  email: 'email', name: 'keyName', count: 'count', label: 'label', days: 'cleanupDays'};
+  email: 'email', name: 'keyName', count: 'count', label: 'label', days: 'cleanupDays', ttl_days: 'ttl', q: 'search'};
 function fieldError(d) {
   const field = d.loc ? d.loc[d.loc.length - 1] : '';
   const label = FIELD_LABELS[field] ? t(FIELD_LABELS[field]) : field;
@@ -92,7 +95,7 @@ async function run(fn) {
 }
 let msgSeq = 0;
 // Point the inputs the server rejected (matched by name=) at the form message and flag them invalid.
-function markInvalid(form, box, fields) {
+function markInvalid(form, box, fields, focus = true) {
   const ids = c => (c.getAttribute('aria-describedby') || '').split(' ').filter(x => x && x !== box.id);
   for (const c of form.querySelectorAll('[aria-invalid]')) {
     c.removeAttribute('aria-invalid');
@@ -104,17 +107,24 @@ function markInvalid(form, box, fields) {
     c.setAttribute('aria-invalid', 'true');
     c.setAttribute('aria-describedby', [...ids(c), box.id].join(' '));
   }
-  if (bad.length) bad[0].focus();
+  if (focus && bad.length) bad[0].focus();
 }
-// Submit a form once: lock its buttons while the request runs and report inside the form.
-async function submitForm(form, fn) {
-  if (form.getAttribute('aria-busy') === 'true') return;
+// The form's own message line (created on first use, right under its buttons).
+function formBox(form) {
   let box = form.querySelector('.form-msg');
   if (!box) {
     box = h('p', {class: 'status form-msg', role: 'status', id: 'form-msg-' + (++msgSeq)});
     const actions = form.querySelector('.row');
     actions ? actions.after(box) : form.append(box);
   }
+  return box;
+}
+// Submit a form once: validate it, lock its buttons while the request runs and report inside the form.
+async function submitForm(form, fn) {
+  if (form.getAttribute('aria-busy') === 'true') return;
+  form.noValidate = true;   // our messages (page language, all fields at once) replace the browser bubbles
+  const box = formBox(form);
+  const back = document.activeElement;
   const buttons = [...form.querySelectorAll('button')];
   form.setAttribute('aria-busy', 'true');
   buttons.forEach(b => { b.disabled = true; });
@@ -122,10 +132,12 @@ async function submitForm(form, fn) {
   const outer = msgBox;
   msgBox = box;
   let err;
-  try { err = await run(fn); } finally {
+  try { err = await run(() => { validateForm(form); return fn(); }); } finally {
     msgBox = outer;
     form.removeAttribute('aria-busy');
     buttons.forEach(b => { b.disabled = false; });
+    // A confirm dialog may have handed focus back while the buttons were still locked.
+    if (document.activeElement === document.body && back && back.isConnected) back.focus();
   }
   markInvalid(form, box, err && err.fields);
 }
@@ -134,6 +146,40 @@ async function busyClick(btn, fn) {
   if (btn.getAttribute('aria-busy') === 'true') return;
   btn.setAttribute('aria-busy', 'true');
   try { await run(fn); } finally { btn.removeAttribute('aria-busy'); }
+}
+// ---- pagination ------------------------------------------------------------------------
+// Every list endpoint answers {items, total, limit, offset}, 5 items per page by default.
+const PAGE_SIZE = 5;
+// A pager for one list: `load` re-reads the list (it calls fetchPage with this pager).
+// `pg.el` holds the Previous / Next buttons and "1–5 / 23"; it hides when one page is enough.
+function makePager(load) {
+  const info = h('span', {'aria-live': 'polite'});
+  const move = step => async () => { pg.offset = Math.max(0, pg.offset + step * pg.limit); await load(); };
+  const prev = h('button', {type: 'button', class: 'small', onclick: move(-1)});
+  const next = h('button', {type: 'button', class: 'small', onclick: move(1)});
+  const pg = {limit: PAGE_SIZE, offset: 0, total: 0, el: h('div', {class: 'pager', hidden: true}, info, h('div', {class: 'row'}, prev, next))};
+  pg.render = () => {
+    const to = Math.min(pg.offset + pg.limit, pg.total);
+    pg.el.hidden = pg.total <= pg.limit && pg.offset === 0;
+    info.textContent = t('pageInfo', pg.total ? pg.offset + 1 : 0, to, pg.total);
+    prev.textContent = t('prev'); next.textContent = t('next');
+    prev.disabled = pg.offset === 0;
+    next.disabled = to >= pg.total;
+  };
+  return pg;
+}
+// One page of `path` (extra query `params` kept). If the page became empty (its last items were
+// deleted), step back to the new last page.
+async function fetchPage(pg, path, params = {}) {
+  const get = () => getJson(`${path}?${new URLSearchParams({...params, limit: pg.limit, offset: pg.offset})}`);
+  let res = await get();
+  if (!res.items.length && res.total && pg.offset >= res.total) {
+    pg.offset = Math.floor((res.total - 1) / pg.limit) * pg.limit;
+    res = await get();
+  }
+  pg.total = res.total;
+  pg.render();
+  return res;
 }
 // A list row that opens something on click: reachable and usable from the keyboard too.
 // The row stays a list item; its main text (target) is the keyboard button, so screen readers
@@ -188,6 +234,25 @@ const I18N = {
     confirmDelDomain: (n, c) => `Remove ${n} from MailGen? No new addresses will use it. Its ${c} existing address(es) and their mail are kept.`,
     confirmLastDomain: n => `${n} is the only usable domain. Switching it off means nobody can create new addresses until another domain works. Switch it off?`,
     newTab: '(opens in a new tab)',
+    ttl: 'Expires after', days: n => `${n} days`, expiresAt: 'Expires',
+    expiresDays: n => `expires in ${n} day${n === 1 ? '' : 's'}`, expiresHours: n => `expires in ${n} h`, expiresNow: 'expired',
+    tabHistory: 'History', search: 'Search', searchBtn: 'Search', historyPh: 'Address, creator or label',
+    historyHelp: 'Every address ever created, including ones that expired or were deleted. Addresses delete themselves (with their mail) when they expire; this record stays so you can trace them.',
+    hAddress: 'Address', hCreator: 'Created by', hCreated: 'Created', hExpires: 'Expires', hStatus: 'Status', hMail: 'Mail',
+    allStatus: 'All', onlyDeleted: 'Removed', stActive: 'Active', stExpired: 'Expired', stDeleted: 'Deleted', stCleanup: 'Cleaned up',
+    byWho: n => `by ${n}`, byPurge: 'removed automatically', prev: 'Previous', next: 'Next', pageInfo: (a, b, n) => `${a}–${b} of ${n}`,
+    noHistory: 'No addresses created yet.', noMatch: 'Nothing matches this search.',
+    required: 'required', range: (a, b) => `enter a whole number from ${a} to ${b}`, cancel: 'Cancel',
+    typeToConfirm: x => `Type “${x}” to confirm`, typedAll: 'DELETE',
+    cfDelAddr: 'Delete this address?', cfDelSel: 'Delete the selected addresses?', cfRevoke: 'Revoke this API key?',
+    cfDelUser: 'Delete this user?', cfDelDomain: 'Remove this domain?', cfLastDomain: 'Switch off the last domain?',
+    cfCleanup: 'Clean up old addresses?', cfChanges: 'Save these changes?', cfResetPw: 'Reset this password?',
+    cfFirstUser: 'Create the first user?',
+    confirmDemote: n => `“${n}” will lose admin rights and can no longer open the admin console.`,
+    confirmDisable: n => `“${n}” will be signed out everywhere and cannot sign in or use their API keys until you turn them back on.`,
+    confirmResetPw: n => `Give “${n}” this new password? They will be signed out on every device.`,
+    confirmFirstUser: 'This user becomes the admin, and from now on the API only opens with their key. Copy the key shown next before leaving the page.',
+    confirmCleanupAll: 'Days = 0 deletes EVERY address of every user, with all their mail. This cannot be undone.',
     domainMeta: (c, last, chk) => `${c} address${c === 1 ? '' : 'es'} · last mail: ${last} · checked: ${chk}`,
     oneLeft: 'Only one domain is usable. Add a backup domain so new addresses keep working if it breaks.',
     noneLeft: 'No usable domain: nobody can create addresses. Fix a domain or add a new one.',
@@ -213,7 +278,7 @@ const I18N = {
     badEmail: 'Enter a valid email, e.g. name@example.com.', badValue: 'invalid value', logout: 'Log out', count: 'Count', label: 'Label (optional)', labelPh: 'e.g. signup-test',
     create: 'Create addresses', csv: 'Export CSV', addresses: 'Addresses', refresh: 'Refresh',
     pick: 'Select an address to view its inbox', none: 'No addresses yet. Press “Create addresses”.',
-    selectAll: 'Select all', delSel: n => `Delete selected (${n})`, confirmDel: n => `Delete ${n} address(es) and their mail?`, deletedN: n => `Deleted ${n}`,
+    selectAll: 'Select page', delSel: n => `Delete selected (${n})`, confirmDel: n => `Delete ${n} address(es) and their mail?`, deletedN: n => `Deleted ${n}`,
     theme: 'Colour theme', th_vivid: 'Vivid', th_soft: 'Soft', th_lagoon: 'Lagoon', th_sunset: 'Sunset', th_graphite: 'Graphite',
     inbox: 'Inbox', copy: 'Copy', del: 'Delete', copied: 'Copied: ', error: 'Error: ', noSubject: '(no subject)',
     noMail: 'No mail yet. Press Refresh to check again.',
@@ -246,6 +311,25 @@ const I18N = {
     confirmDelDomain: (n, c) => `Gỡ ${n} khỏi MailGen? Địa chỉ mới sẽ không dùng nó nữa. ${c} địa chỉ đã có và thư của chúng vẫn được giữ.`,
     confirmLastDomain: n => `${n} là domain khả dụng duy nhất. Tắt nó thì không ai tạo được địa chỉ mới cho tới khi có domain khác hoạt động. Vẫn tắt?`,
     newTab: '(mở trong tab mới)',
+    ttl: 'Hết hạn sau', days: n => `${n} ngày`, expiresAt: 'Hết hạn',
+    expiresDays: n => `còn ${n} ngày`, expiresHours: n => `còn ${n} giờ`, expiresNow: 'đã hết hạn',
+    tabHistory: 'Lịch sử', search: 'Tìm kiếm', searchBtn: 'Tìm', historyPh: 'Địa chỉ, người tạo hoặc nhãn',
+    historyHelp: 'Mọi địa chỉ từng được tạo, kể cả đã hết hạn hoặc đã xoá. Địa chỉ tự xoá (cùng thư) khi hết hạn; bản ghi này vẫn được giữ để tra cứu.',
+    hAddress: 'Địa chỉ', hCreator: 'Người tạo', hCreated: 'Ngày tạo', hExpires: 'Hết hạn', hStatus: 'Trạng thái', hMail: 'Thư',
+    allStatus: 'Tất cả', onlyDeleted: 'Đã gỡ', stActive: 'Đang dùng', stExpired: 'Hết hạn', stDeleted: 'Đã xoá', stCleanup: 'Đã dọn',
+    byWho: n => `bởi ${n}`, byPurge: 'tự động xoá', prev: 'Trước', next: 'Sau', pageInfo: (a, b, n) => `${a}–${b} / ${n}`,
+    noHistory: 'Chưa có địa chỉ nào được tạo.', noMatch: 'Không có kết quả phù hợp.',
+    required: 'bắt buộc', range: (a, b) => `nhập số nguyên từ ${a} đến ${b}`, cancel: 'Huỷ',
+    typeToConfirm: x => `Gõ “${x}” để xác nhận`, typedAll: 'XOA',
+    cfDelAddr: 'Xoá địa chỉ này?', cfDelSel: 'Xoá các địa chỉ đã chọn?', cfRevoke: 'Thu hồi API key này?',
+    cfDelUser: 'Xoá người dùng này?', cfDelDomain: 'Gỡ domain này?', cfLastDomain: 'Tắt domain cuối cùng?',
+    cfCleanup: 'Dọn địa chỉ cũ?', cfChanges: 'Lưu các thay đổi này?', cfResetPw: 'Đặt lại mật khẩu này?',
+    cfFirstUser: 'Tạo người dùng đầu tiên?',
+    confirmDemote: n => `“${n}” sẽ mất quyền quản trị và không vào được trang quản trị nữa.`,
+    confirmDisable: n => `“${n}” sẽ bị đăng xuất khỏi mọi nơi, không đăng nhập hay dùng API key được cho tới khi bạn bật lại.`,
+    confirmResetPw: n => `Đặt mật khẩu mới này cho “${n}”? Họ sẽ bị đăng xuất trên mọi thiết bị.`,
+    confirmFirstUser: 'Người dùng này sẽ là quản trị, và từ giờ API chỉ mở bằng key của họ. Hãy chép key hiện ra ngay sau đó trước khi rời trang.',
+    confirmCleanupAll: 'Số ngày = 0 sẽ xoá MỌI địa chỉ của mọi người dùng cùng toàn bộ thư. Không hoàn tác được.',
     domainMeta: (c, last, chk) => `${c} địa chỉ · thư gần nhất: ${last} · kiểm tra: ${chk}`,
     oneLeft: 'Chỉ còn một domain dùng được. Hãy thêm domain dự phòng để vẫn tạo được địa chỉ nếu nó hỏng.',
     noneLeft: 'Không còn domain nào dùng được: không ai tạo được địa chỉ. Hãy sửa hoặc thêm domain.',
@@ -271,7 +355,7 @@ const I18N = {
     badEmail: 'Email không hợp lệ, ví dụ: ten@example.com.', badValue: 'giá trị không hợp lệ', logout: 'Đăng xuất', count: 'Số lượng', label: 'Nhãn (tuỳ chọn)', labelPh: 'vd: signup-test',
     create: 'Tạo địa chỉ', csv: 'Xuất CSV', addresses: 'Địa chỉ', refresh: 'Làm mới',
     pick: 'Chọn một địa chỉ để xem hộp thư', none: 'Chưa có địa chỉ nào. Bấm “Tạo địa chỉ”.',
-    selectAll: 'Chọn tất cả', delSel: n => `Xoá đã chọn (${n})`, confirmDel: n => `Xoá ${n} địa chỉ và thư của chúng?`, deletedN: n => `Đã xoá ${n}`,
+    selectAll: 'Chọn cả trang', delSel: n => `Xoá đã chọn (${n})`, confirmDel: n => `Xoá ${n} địa chỉ và thư của chúng?`, deletedN: n => `Đã xoá ${n}`,
     theme: 'Tông màu', th_vivid: 'Rực rỡ', th_soft: 'Dịu', th_lagoon: 'Biển', th_sunset: 'Hoàng hôn', th_graphite: 'Than chì',
     inbox: 'Hộp thư', copy: 'Chép', del: 'Xoá', copied: 'Đã chép: ', error: 'Lỗi: ', noSubject: '(không tiêu đề)',
     noMail: 'Chưa có thư. Bấm Làm mới để kiểm tra lại.',

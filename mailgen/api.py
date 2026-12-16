@@ -2,6 +2,7 @@ import hashlib
 import os
 import time
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
@@ -10,8 +11,9 @@ from pydantic import BaseModel, Field
 
 from .auth import ANONYMOUS, ROOT, SESSION_PREFIX, Principal, hash_key, same
 from .auth_api import build_auth_router
-from .config import Settings
+from .config import TTL_MAX_DAYS, TTL_MIN_DAYS, Settings
 from .domains_api import build_domains_router, domain_check_lifespan
+from .paging import PageParams, envelope, page_params
 from .service import MailService, NoDomainAvailable, ProviderUnavailable
 from .users_api import build_users_router
 
@@ -30,6 +32,7 @@ class CreateRequest(BaseModel):
     count: int = Field(1, ge=1, le=100)
     label: str = Field("", max_length=60)
     domain: str | None = Field(None, max_length=253)   # None = any healthy domain (automatic failover)
+    ttl_days: int | None = Field(None, ge=TTL_MIN_DAYS, le=TTL_MAX_DAYS)   # None = ADDRESS_TTL_DAYS
 
 
 class BulkDeleteRequest(BaseModel):
@@ -127,33 +130,39 @@ def create_app(service: MailService | None = None) -> FastAPI:
             raise HTTPException(404, "Không tìm thấy địa chỉ")
         return address
 
-    api = APIRouter(prefix="/api", dependencies=[Depends(current)])
+    def housekeeping():
+        """Delete expired addresses now and then (throttled): serverless has no background job."""
+        service.purge_expired()
+
+    api = APIRouter(prefix="/api", dependencies=[Depends(current), Depends(housekeeping)])
 
     @api.post("/addresses", status_code=201)
     def create(req: CreateRequest, p: Principal = Depends(current)):
         try:
-            return service.create(req.count, req.label, p.user_id, (req.domain or "").lower() or None)
+            return service.create(req.count, req.label, p.user_id, (req.domain or "").lower() or None,
+                                  req.ttl_days, p.username)
         except NoDomainAvailable as exc:
             raise HTTPException(409, str(exc)) from None
         except ProviderUnavailable as exc:
             raise HTTPException(502, str(exc)) from None
 
     @api.get("/addresses")
-    def list_addresses(label: str | None = None, p: Principal = Depends(current)):
-        return service.db.list_addresses(label, scope(p))
+    def list_addresses(label: str | None = None, p: Principal = Depends(current),
+                       pg: PageParams = Depends(page_params)):
+        return envelope(service.db.page_addresses(label, scope(p), *pg), pg)
 
     @api.post("/addresses/delete")
     def delete_many(req: BulkDeleteRequest, p: Principal = Depends(current)):
         unique = list(dict.fromkeys(a.lower() for a in req.addresses))
-        return {"deleted": service.db.delete_addresses(unique, scope(p))}
+        return {"deleted": service.db.delete_addresses(unique, scope(p), p.username)}
 
     @api.delete("/addresses/{address}", status_code=204)
     def delete(address: str, p: Principal = Depends(current)):
-        service.db.delete_address(existing(address, p))
+        service.db.delete_address(existing(address, p), p.username)
 
     @api.get("/addresses/{address}/messages")
-    def messages(address: str, p: Principal = Depends(current)):
-        return service.messages(existing(address, p))
+    def messages(address: str, p: Principal = Depends(current), pg: PageParams = Depends(page_params)):
+        return envelope(service.page_messages(existing(address, p), *pg), pg)
 
     @api.get("/addresses/{address}/latest")
     def latest(address: str, wait: float = Query(0, ge=0, le=60), p: Principal = Depends(current)):
@@ -167,9 +176,27 @@ def create_app(service: MailService | None = None) -> FastAPI:
         return Response(service.export_csv(scope(p)), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": "attachment; filename=addresses.csv"})
 
-    @api.post("/cleanup", dependencies=[Depends(admin_only)])
-    def cleanup(req: CleanupRequest):
-        return {"deleted": service.db.cleanup(req.days)}
+    @api.post("/cleanup")
+    def cleanup(req: CleanupRequest, p: Principal = Depends(admin_only)):
+        return {"deleted": service.db.cleanup(req.days, p.username)}
+
+    @api.get("/stats", dependencies=[Depends(admin_only)])
+    def stats():
+        """Dashboard totals (users, active admins, live addresses, domains) in two small queries."""
+        return {**service.db.user_stats(), "domains": service.db.domain_counts()}
+
+    HistoryStatus = Literal["all", "active", "deleted"]
+
+    @api.get("/history", dependencies=[Depends(admin_only)])
+    def history(q: str = Query("", max_length=120), status: HistoryStatus = "all",
+                pg: PageParams = Depends(page_params)):
+        """Every address ever created, newest first, including deleted and expired ones."""
+        return {**service.db.list_history(q, status, *pg), "limit": pg.limit, "offset": pg.offset}
+
+    @api.get("/history.csv", dependencies=[Depends(admin_only)])
+    def history_csv(q: str = Query("", max_length=120), status: HistoryStatus = "all"):
+        return Response(service.history_csv(q, status), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": "attachment; filename=address-history.csv"})
 
     app.include_router(api)
     app.include_router(build_auth_router(service))

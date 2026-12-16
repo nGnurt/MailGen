@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 
+from .paging import PageParams, envelope, page_params
 from .auth import Principal
 from .config import check_domain_name
 from .mailtm import MailTmError
@@ -37,11 +38,13 @@ def build_domains_router(service: MailService, current, admin_only) -> APIRouter
         return name
 
     @router.get("")
-    def list_domains(p: Principal = Depends(current)):
-        """Admins get every domain with its health; users only the ones they can create on."""
+    def list_domains(p: Principal = Depends(current), pg: PageParams = Depends(page_params)):
+        """Admins get every domain with its health (plus `usable`: how many can take new
+        addresses, across all pages); users only the ones they can create on."""
         if p.is_admin:
-            return db.list_domains()
-        return db.usable_domains()
+            counts = db.domain_counts()
+            return envelope(db.page_domains(None, *pg), pg, usable=counts["usable"], mailtm=counts["mailtm"])
+        return envelope(db.page_usable_domains(*pg), pg)
 
     @router.post("", status_code=201, dependencies=[Depends(admin_only)])
     def add_domain(req: NewDomain):

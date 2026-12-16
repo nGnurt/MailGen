@@ -28,17 +28,18 @@
   <main class="auth card" id="main" tabindex="-1">
     <form id="registerForm" class="form">
       <h2 data-i18n="signUp"></h2>
-      <label><span data-i18n="username"></span><input id="username" name="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32" autocomplete="username" autofocus></label>
+      <label><span data-i18n="username"></span><input id="username" name="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32" data-validate="username" autocomplete="username" autofocus></label>
       <label><span data-i18n="displayName"></span><input id="name" name="display_name" maxlength="80"></label>
       <label><span data-i18n="email"></span><input id="email" name="email" type="email" maxlength="120" autocomplete="email"></label>
       <label><span data-i18n="password"></span><input id="password" name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="pwHint"><small id="pwHint" class="hint" data-i18n="pwHint"></small></label>
-      <label><span data-i18n="password2"></span><input id="password2" name="password2" type="password" required maxlength="200" autocomplete="new-password"></label>
+      <label><span data-i18n="password2"></span><input id="password2" name="password2" type="password" required data-match="password" maxlength="200" autocomplete="new-password"></label>
       <div class="row"><button class="primary" data-i18n="signUp"></button></div>
       <p class="alt"><span data-i18n="haveAccount"></span> <a href="/login" data-i18n="signIn"></a></p>
     </form>
   </main>
 </div>
 <script src="/static/core.js"></script>
+<script src="/static/forms.js"></script>
 <script src="/static/auth.js"></script>
 <script>boot();</script>
 </body>

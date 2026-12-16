@@ -1,6 +1,9 @@
 // Admin console: user management and system maintenance.
-let users = [];
+let users = [];           // the users on the current page
 let activeUser = null;    // id of the user open in the Users tab
+let activeDetail = null;  // that user's record (they may be on another page than the one shown)
+const userPager = makePager(() => loadUsers());
+$('userList').after(userPager.el);
 const detailTab = {current: 'profile'};   // Profile / Reset password switch in the user detail
 
 // ---- Users (admin) ---------------------------------------------------------------------
@@ -12,6 +15,7 @@ function userRow(u) {
     mine && [' ', h('span', {class: 'badge user'}, t('you'))]);
   return activatable(h('li', {class: 'urow' + (u.id === activeUser ? ' on' : ''), 'data-id': u.id, onclick: () => {
     activeUser = u.id;
+    activeDetail = u;
     markCurrent($('userList'), li => +li.dataset.id === u.id);
     renderUserDetail();
   }},
@@ -22,7 +26,7 @@ function userRow(u) {
 }
 
 function renderUserDetail(newSecret) {
-  const u = users.find(x => x.id === activeUser);
+  const u = activeDetail;
   const box = $('userDetail');
   $('userTitle').textContent = u ? '@' + u.username : t('pickUser');
   if (!u) { box.replaceChildren(h('p', {class: 'note'}, t('pickUserHint'))); return; }
@@ -31,10 +35,11 @@ function renderUserDetail(newSecret) {
     admin: true,
     onSaved: async () => { await loadUsers(); await loadMe(); },
     onDeleted: async () => {
-      if (!confirm(t('confirmDelUser', u.username))) return;
+      if (!await askConfirm({title: t('cfDelUser'), message: t('confirmDelUser', u.username),
+        confirm: t('delUser'), typed: u.username})) return;
       await send('DELETE', `/users/${u.id}`);
       activeUser = null;
-      await loadUsers();
+      await loadUsers();   // stays on this page, or steps back if it is now empty
       say(t('userDeleted'), true);
     },
   });
@@ -49,11 +54,17 @@ function renderUserDetail(newSecret) {
 
 async function loadUsers(newSecret) {
   if (!users.length) $('userList').replaceChildren(h('li', {class: 'note'}, t('loading')));
-  users = await getJson('/users');
-  $('userTotal').textContent = users.length;
+  users = (await fetchPage(userPager, '/users')).items;
+  $('userTotal').textContent = userPager.total;
   $('userList').replaceChildren(...(users.length ? users.map(userRow) : [h('li', {class: 'note'}, t('noUsers'))]));
-  if (!users.some(u => u.id === activeUser)) activeUser = null;
+  await refreshActive();
   renderUserDetail(newSecret);
+}
+// Keep the open user's detail fresh even when they are not on the page being shown.
+async function refreshActive() {
+  if (activeUser == null) { activeDetail = null; return; }
+  activeDetail = users.find(u => u.id === activeUser) || await getJson(`/users/${activeUser}`).catch(() => null);
+  if (!activeDetail) activeUser = null;   // deleted meanwhile
 }
 viewLoaders.users = () => loadUsers();
 
@@ -61,6 +72,8 @@ $('newUser').onclick = () => { $('userForm').hidden = !$('userForm').hidden; };
 $('userForm').onsubmit = e => {
   e.preventDefault();
   submitForm($('userForm'), async () => {
+    if (!me.auth_required && !await askConfirm({title: t('cfFirstUser'), message: t('confirmFirstUser'),
+      confirm: t('createUser'), danger: false})) return;
     const res = await (await send('POST', '/users', {
       username: $('nu-username').value, display_name: $('nu-name').value,
       email: $('nu-email').value, role: $('nu-role').value,
@@ -71,6 +84,7 @@ $('userForm').onsubmit = e => {
     $('userForm').reset();
     $('userForm').hidden = true;
     activeUser = res.user.id;
+    userPager.offset = 0;   // newest first: the new user is at the top
     await loadMe();
     await loadUsers(res.key.key);
   });
@@ -78,17 +92,19 @@ $('userForm').onsubmit = e => {
 
 // ---- System (cleanup + totals) ---------------------------------------------------------
 async function loadSystem() {
-  const [addresses, list] = await Promise.all([getJson('/addresses'), getJson('/users')]);
-  $('statUsers').textContent = list.length;
-  $('statAdmins').textContent = list.filter(u => u.role === 'admin' && u.active).length;
-  $('statAddresses').textContent = addresses.length;
+  const stats = await getJson('/stats');   // counts only: no list is downloaded for the totals
+  $('statUsers').textContent = stats.users;
+  $('statAdmins').textContent = stats.admins;
+  $('statAddresses').textContent = stats.addresses;
 }
 viewLoaders.system = loadSystem;
 $('cleanupForm').onsubmit = e => {
   e.preventDefault();
   submitForm($('cleanupForm'), async () => {
     const days = +$('cleanupDays').value;
-    if (!confirm(t('confirmCleanup', days))) return;
+    const all = days === 0;
+    if (!await askConfirm({title: t('cfCleanup'), message: t(all ? 'confirmCleanupAll' : 'confirmCleanup', days),
+      confirm: t('cleanup'), typed: all ? t('typedAll') : ''})) return;
     const res = await (await send('POST', '/cleanup', {days})).json();
     await viewLoaders.system();   // totals and domain counts
     say(t('cleanedN', res.deleted), true);
@@ -96,5 +112,6 @@ $('cleanupForm').onsubmit = e => {
 };
 
 langHooks.push(() => {
+  userPager.render();
   if (ready && view === 'users') run(() => loadUsers());
 });
