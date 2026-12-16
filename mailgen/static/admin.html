@@ -37,18 +37,10 @@
   <section id="view-users" class="view">
     <div class="panes">
       <section class="addr-pane">
-        <div class="pane-head"><span data-i18n="users"></span><strong id="userTotal">0</strong></div>
-        <div class="bulk"><span></span><button type="button" id="newUser" class="small" data-i18n="newUser"></button></div>
-        <form id="userForm" class="form" hidden>
-          <label><span data-i18n="username"></span><input id="nu-username" name="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32" data-validate="username" autocomplete="off"></label>
-          <label><span data-i18n="displayName"></span><input id="nu-name" name="display_name" maxlength="80"></label>
-          <label><span data-i18n="email"></span><input id="nu-email" name="email" type="email" maxlength="120"></label>
-          <label><span data-i18n="password"></span><input id="nu-password" name="password" type="password" minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="nuPwHint"><small id="nuPwHint" class="hint" data-i18n="pwHintOptional"></small></label>
-          <label><span data-i18n="role"></span>
-            <select id="nu-role" name="role"><option value="user" data-i18n="roleUser"></option><option value="admin" data-i18n="roleAdmin"></option></select>
-          </label>
-          <button class="primary" data-i18n="createUser"></button>
-        </form>
+        <div class="pane-head">
+          <span class="pane-title"><span data-i18n="users"></span><strong id="userTotal">0</strong></span>
+          <button type="button" id="newUser" class="small" data-i18n="newUser" aria-haspopup="dialog"></button>
+        </div>
         <ul id="userList" class="right-body"><li class="note" data-i18n="loading"></li></ul>
       </section>
       <section class="inbox-pane">
@@ -57,6 +49,26 @@
       </section>
     </div>
   </section>
+  <dialog id="userDialog" class="modal" aria-labelledby="nu-h">
+    <form id="userForm" class="form newuser">
+      <div class="modal-head">
+        <h2 id="nu-h" data-i18n="createUser"></h2>
+        <button type="button" id="nuClose" class="icon" data-i18n-aria="close">×</button>
+      </div>
+      <p class="hint" data-i18n="newUserHelp"></p>
+      <label><span data-i18n="username"></span><input id="nu-username" name="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32" data-validate="username" autocomplete="off"></label>
+      <label><span data-i18n="displayName"></span><input id="nu-name" name="display_name" maxlength="80"></label>
+      <label><span data-i18n="email"></span><input id="nu-email" name="email" type="email" maxlength="120"></label>
+      <label><span data-i18n="password"></span><input id="nu-password" name="password" type="password" minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="nuPwHint"><small id="nuPwHint" class="hint" data-i18n="pwHintOptional"></small></label>
+      <label><span data-i18n="role"></span>
+        <select id="nu-role" name="role"><option value="user" data-i18n="roleUser"></option><option value="admin" data-i18n="roleAdmin"></option></select>
+      </label>
+      <div class="row modal-acts">
+        <button type="button" id="nuCancel" data-i18n="cancel"></button>
+        <button class="primary" data-i18n="createUser"></button>
+      </div>
+    </form>
+  </dialog>
   <section id="view-history" class="view" hidden>
     <section class="card wide history" aria-labelledby="hist-h">
       <div class="card-head">

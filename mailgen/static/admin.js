@@ -68,7 +68,31 @@ async function refreshActive() {
 }
 viewLoaders.users = () => loadUsers();
 
-$('newUser').onclick = () => { $('userForm').hidden = !$('userForm').hidden; };
+// "+ New user" opens the create form in a modal; it starts empty every time.
+const userDialog = $('userDialog');
+function openUserDialog() {
+  const form = $('userForm');
+  form.reset();
+  markInvalid(form, formBox(form), [], false);
+  formBox(form).textContent = '';
+  userDialog.showModal();
+  $('nu-username').focus();
+}
+$('newUser').onclick = openUserDialog;
+// Back to the "+ New user" button when the modal closes (unless the user detail took focus).
+userDialog.addEventListener('close', () => {
+  if (!document.activeElement || document.activeElement === document.body) $('newUser').focus();
+});
+$('nuClose').onclick = $('nuCancel').onclick = () => userDialog.close();
+// Esc closes too, but not while the request is running (its result would land nowhere).
+userDialog.addEventListener('cancel', e => { if ($('userForm').getAttribute('aria-busy') === 'true') e.preventDefault(); });
+// A click on the backdrop closes it. The dialog's own padding is also `e.target === dialog`, so
+// compare with its box instead.
+userDialog.addEventListener('click', e => {
+  if (e.target !== userDialog || $('userForm').getAttribute('aria-busy') === 'true') return;
+  const r = userDialog.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) userDialog.close();
+});
 $('userForm').onsubmit = e => {
   e.preventDefault();
   submitForm($('userForm'), async () => {
@@ -81,12 +105,11 @@ $('userForm').onsubmit = e => {
     })).json();
     const firstUser = !me.auth_required;   // the API locks behind this key from now on
     if (firstUser) setKey(res.key.key);
-    $('userForm').reset();
-    $('userForm').hidden = true;
+    userDialog.close();
     activeUser = res.user.id;
     userPager.offset = 0;   // newest first: the new user is at the top
     await loadMe();
-    await loadUsers(res.key.key);
+    await loadUsers(res.key.key);   // opens the new user, with their key to copy
   });
 };
 

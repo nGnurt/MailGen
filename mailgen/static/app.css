@@ -187,7 +187,10 @@ select{font:inherit;color:var(--text);background:var(--surface);border:var(--bw)
 .keyrow code{font:700 var(--fs-2) var(--font-mono)}
 .keyrow .meta{grid-column:1;color:var(--muted);font-size:var(--fs-2)}
 .keyrow button{grid-column:2;grid-row:1 / span 2}
-#userForm{border-bottom:var(--bw) solid var(--edge);background:var(--surface)}
+.newuser .hint{margin:0}
+.pane-title{display:flex;align-items:center;gap:var(--sp-2)}
+.addr-pane .pane-head #newUser{background:var(--lime);color:var(--navy);border-color:var(--lime)}
+.addr-pane .pane-head #newUser:hover{box-shadow:var(--off-md) var(--off-md) 0 var(--shadow);border-color:var(--navy)}
 .right-body{overflow:auto;max-height:640px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 #userList,.keys{list-style:none;margin:0;padding:0}
@@ -292,11 +295,11 @@ form[aria-busy=true] button{opacity:.6;transform:none;box-shadow:none}
 /* Text for screen readers only */
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
-/* ---- confirmation dialog (forms.js askConfirm) ---- */
-dialog.confirm{width:min(440px,calc(100vw - 2 * var(--sp-6)));padding:var(--sp-6);background:var(--surface);color:var(--text);
+/* ---- dialogs: confirmation (forms.js askConfirm) and modals such as "New user" ---- */
+dialog.confirm,dialog.modal{width:min(440px,calc(100vw - 2 * var(--sp-6)));padding:var(--sp-6);background:var(--surface);color:var(--text);
   border:var(--bw) solid var(--edge);border-radius:var(--r-lg);box-shadow:var(--off-lg) var(--off-lg) 0 var(--shadow)}
-dialog.confirm::backdrop{background:rgb(5 8 20 / .55)}
-dialog.confirm[open]{animation:cf-in var(--dur) ease-out}
+dialog.confirm::backdrop,dialog.modal::backdrop{background:rgb(5 8 20 / .55)}
+dialog.confirm[open],dialog.modal[open]{animation:cf-in var(--dur) ease-out}
 dialog.confirm form{display:grid;gap:var(--sp-4)}
 dialog.confirm h2{margin:0;font-size:var(--fs-5);line-height:1.2}
 dialog.confirm p{margin:0;color:var(--text)}
@@ -305,7 +308,15 @@ dialog.confirm p{margin:0;color:var(--text)}
 button.danger.solid{background:var(--coral);color:var(--on-accent);border-color:var(--edge)}
 button.danger.solid:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
 @keyframes cf-in{from{transform:translateY(8px)}to{transform:none}}
-@media (prefers-reduced-motion:reduce){dialog.confirm[open]{animation:none}}
+@media (prefers-reduced-motion:reduce){dialog.confirm[open],dialog.modal[open]{animation:none}}
+
+dialog.modal{width:min(480px,calc(100vw - 2 * var(--sp-6)));max-height:calc(100vh - 2 * var(--sp-6));overflow:auto}
+dialog.modal .form{padding:0}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3)}
+.modal-head h2{margin:0;font-size:var(--fs-5)}
+button.icon{min-width:36px;min-height:36px;padding:0;font-size:22px;line-height:1;border-color:transparent;background:transparent;box-shadow:none}
+button.icon:hover{background:var(--sunk);border-color:var(--edge);transform:none;box-shadow:none}
+.modal-acts{justify-content:flex-end}
 
 /* ---- address history (admin) ---- */
 .keybar label.fit{flex:0 0 auto}
@@ -331,3 +342,8 @@ button.danger.solid:disabled{opacity:.45;cursor:not-allowed;transform:none;box-s
 .card.history{min-width:0}                       /* grid item: let the table scroll inside instead of widening the page */
 .history-table td:first-child{min-width:240px}
 @media (max-width:600px){.history .keybar label:first-child{flex-basis:100%}}
+
+/* Required fields: red asterisk after the label text. The control's `required` attribute already makes
+   screen readers say "required", so the mark is hidden from them (alt text "" after the slash). */
+label:has(> :is(input,select,textarea)[required]) > span:first-child::after{
+  content:"*";content:"*" / "";margin-left:3px;color:var(--danger);font-weight:800;font-size:1.25em;line-height:0}
